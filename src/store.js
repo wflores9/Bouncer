@@ -35,16 +35,27 @@ export class Store {
     if (!this.file) return;
     mkdirSync(dirname(this.file), { recursive: true });
     const tmp = `${this.file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.data, null, 2));
+    writeFileSync(tmp, JSON.stringify(this.data, null, 2), {
+      mode: 0o600,
+      flag: 'wx',
+    });
     renameSync(tmp, this.file);
   }
 
   // ---------- settings ----------
   get(key) { return this.data.settings[key]; }
   set(key, value) {
+    const previous = this.data.settings[key];
     if (value == null) delete this.data.settings[key];
     else this.data.settings[key] = value;
-    this.save();
+
+    try {
+      this.save();
+    } catch (error) {
+      if (previous === undefined) delete this.data.settings[key];
+      else this.data.settings[key] = previous;
+      throw error;
+    }
   }
 
   // ---------- cases / strikes ----------

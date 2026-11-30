@@ -739,8 +739,12 @@ async function executeBouncerCommand(i) {
   if (sub === 'gate-off') {
     const old = store.get('gate');
     if (!old) return reply(i, 'The gate is already off.');
-    client.channels.cache.get(old.channelId)?.messages?.delete(old.messageId).catch(() => {});
-    store.set('gate', null);
+    try {
+      store.set('gate', null);
+    } catch {
+      return reply(i, 'Could not save gate deactivation. Existing entrance retained.');
+    }
+    await client.channels.cache.get(old.channelId)?.messages?.delete(old.messageId).catch(() => {});
     await modlog({ content: `🛠️ ${i.user} turned the gate **off**.` });
     return reply(i, 'Gate is off and the button is removed. Remember to undo the @everyone permission changes if you made them.');
   }
