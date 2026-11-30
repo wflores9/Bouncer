@@ -1,4 +1,8 @@
 import {
+  MARQUEE_CHANNEL,
+  publishMarquee,
+} from './marquee.js';
+import {
   HOUSE_CODE_CHANNEL,
   publishHouseCode,
 } from './house-code.js';
@@ -546,6 +550,48 @@ async function changeEntrance(i, rollback = false) {
 
 async function cmdBouncer(i) {
   const sub = i.options.getSubcommand();
+
+  if (sub === 'marquee') {
+    if (i.guildId !== CLUB_GUILD ||
+        !i.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
+      return reply(i, 'Administrator authorization required.');
+    }
+
+    await i.deferReply({ flags: EPH });
+
+    return panelLock.run(async () => {
+      try {
+        const channel = await i.guild.channels.fetch(
+          MARQUEE_CHANNEL
+        );
+
+        if (!channel?.isTextBased() ||
+            channel.guildId !== CLUB_GUILD) {
+          throw new Error('Official Marquee channel unavailable.');
+        }
+
+        const result = await publishMarquee({
+          channel,
+          store,
+          botId: client.user.id,
+        });
+
+        return i.editReply({
+          content: result.created
+            ? `The Marquee published: ${result.message.url}`
+            : `The Marquee already installed: ${result.message.url}`,
+          allowedMentions: { parse: [] },
+        });
+      } catch (error) {
+        console.error('Marquee publication failed:', error.message);
+        return i.editReply({
+          content: 'Marquee publication failed. Existing announcements remain untouched.',
+        });
+      }
+    }, () => i.editReply({
+      content: 'Another panel operation is in progress.',
+    }));
+  }
 
   if (sub === 'house-code') {
     if (i.guildId !== CLUB_GUILD ||
