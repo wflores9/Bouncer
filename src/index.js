@@ -544,6 +544,10 @@ async function cmdBouncer(i) {
   const sub = i.options.getSubcommand();
 
   if (['gate', 'gate-off', 'panel-refresh', 'panel-rollback'].includes(sub)) {
+    if (!i.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
+      return reply(i, 'Administrator authorization required.');
+    }
+
     return panelLock.run(
       () => executeBouncerCommand(i),
       () => reply(i, 'An entrance operation is in progress.')
