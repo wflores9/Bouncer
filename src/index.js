@@ -1,3 +1,7 @@
+import {
+  HOUSE_CODE_CHANNEL,
+  publishHouseCode,
+} from './house-code.js';
 import 'dotenv/config';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -542,6 +546,48 @@ async function changeEntrance(i, rollback = false) {
 
 async function cmdBouncer(i) {
   const sub = i.options.getSubcommand();
+
+  if (sub === 'house-code') {
+    if (i.guildId !== CLUB_GUILD ||
+        !i.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
+      return reply(i, 'Administrator authorization required.');
+    }
+
+    await i.deferReply({ flags: EPH });
+
+    return panelLock.run(async () => {
+      try {
+        const channel = await i.guild.channels.fetch(
+          HOUSE_CODE_CHANNEL
+        );
+
+        if (!channel?.isTextBased() ||
+            channel.guildId !== CLUB_GUILD) {
+          throw new Error('Official House Code channel unavailable.');
+        }
+
+        const result = await publishHouseCode({
+          channel,
+          store,
+          botId: client.user.id,
+        });
+
+        return i.editReply({
+          content: result.created
+            ? `House Code published: ${result.message.url}`
+            : `House Code already installed: ${result.message.url}`,
+          allowedMentions: { parse: [] },
+        });
+      } catch (error) {
+        console.error('House Code publication failed:', error.message);
+        return i.editReply({
+          content: 'House Code publication failed. Existing rules remain untouched.',
+        });
+      }
+    }, () => i.editReply({
+      content: 'Another panel operation is in progress.',
+    }));
+  }
 
   if (['gate', 'gate-off', 'panel-refresh', 'panel-rollback'].includes(sub)) {
     if (!i.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
