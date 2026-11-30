@@ -19,6 +19,12 @@ import { Xaman } from './xaman.js';
 import { qualifyingRoles, describeRule } from './holders.js';
 import { needsWallet, gateLabel, checkGateWallet } from './gate.js';
 import { commands } from './commands.js';
+import { buildEntrance } from './entrance.js';
+import {
+  CLUB_GUILD, WELCOME_CHANNEL, validEntrance,
+  authorizedPanel, replacementGate, rollbackGate, createPanelLock,
+} from './panel-control.js';
+
 import { line } from './voice.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -445,8 +451,114 @@ const reply = (i, content, extra = {}) => (i.deferred || i.replied
   ? i.editReply({ content, ...extra })
   : i.reply({ content, flags: EPH, ...extra }));
 
+
+const panelLock = createPanelLock();
+
+async function changeEntrance(i, rollback = false) {
+  if (!i.memberPermissions?.has(
+    PermissionFlagsBits.Administrator
+  )) {
+    return reply(i, 'Administrator authorization required.');
+  }
+
+  if (i.guildId !== CLUB_GUILD ||
+      i.guildId !== cfg.guildId ||
+      i.channelId !== WELCOME_CHANNEL) {
+    return reply(i, 'Run this command in the official welcome channel.');
+  }
+
+  {
+    await i.deferReply({ flags: EPH });
+
+    const gate = store.get('gate');
+
+    if (!validEntrance(gate) || !xaman.enabled) {
+      return reply(i, 'Existing wallet gate is not ready. Nothing changed.');
+    }
+
+    if (!rollback && gate.previousMessageId) {
+      return reply(i, 'A replacement panel already exists.');
+    }
+
+    if (rollback && !gate.previousMessageId) {
+      return reply(i, 'No previous panel is recorded.');
+    }
+
+    const channel = await i.guild.channels.fetch(gate.channelId);
+    const role = await i.guild.roles.fetch(gate.roleId);
+
+    if (!channel || channel.type !== ChannelType.GuildText ||
+        !role?.editable || role.managed ||
+        role.id === i.guild.id) {
+      return reply(i, 'Existing channel or role validation failed.');
+    }
+
+    const targetId = rollback
+      ? gate.previousMessageId
+      : gate.messageId;
+
+    const original = await channel.messages.fetch(targetId)
+      .catch(() => null);
+
+    if (!original || original.author.id !== client.user.id) {
+      return reply(i, 'Original Bouncer panel could not be verified.');
+    }
+
+    let created = null;
+    let next;
+
+    if (rollback) {
+      next = rollbackGate(gate);
+    } else {
+      created = await channel.send(buildEntrance(gate));
+      next = replacementGate(gate, created.id);
+    }
+
+    if (store.get('gate') !== gate) {
+      if (created) await created.delete().catch(() => {});
+      return reply(i, 'Gate configuration changed. Operation cancelled.');
+    }
+
+    try {
+      store.set('gate', next);
+    } catch {
+      store.data.settings.gate = gate;
+      if (created) await created.delete().catch(() => {});
+      return reply(i, 'Persistence failed. Previous entrance retained.');
+    }
+
+    await modlog({
+      content: `Entrance ${rollback ? 'rollback' : 'refresh'} by ${i.user.id}. Active panel: ${next.messageId}`,
+      allowedMentions: { parse: [] },
+    });
+
+    return reply(i,
+      `Entrance ${rollback ? 'restored' : 'installed'}. ` +
+      `Active message: ${next.messageId}. ` +
+      'Admission settings unchanged.'
+    );
+  }
+}
+
 async function cmdBouncer(i) {
   const sub = i.options.getSubcommand();
+
+  if (['gate', 'gate-off', 'panel-refresh', 'panel-rollback'].includes(sub)) {
+    return panelLock.run(
+      () => executeBouncerCommand(i),
+      () => reply(i, 'An entrance operation is in progress.')
+    );
+  }
+
+  return executeBouncerCommand(i);
+}
+
+async function executeBouncerCommand(i) {
+  const sub = i.options.getSubcommand();
+
+  if (sub === 'panel-refresh') return changeEntrance(i);
+  if (sub === 'panel-rollback') return changeEntrance(i, true);
+
 
   if (sub === 'status') {
     const up = Math.floor((Date.now() - startedAt) / 60_000);
@@ -563,7 +675,13 @@ async function cmdBouncer(i) {
       wallet: 'Press the button and sign in with **Xaman** to enter. Your wallet must be activated on the XRP Ledger. The sign-in is **never** a payment.',
       trustline: `**No trustline, no entry.** Press the button and sign in with **Xaman**. Your wallet must hold the **${gateLabel(gate)}**. The sign-in is **never** a payment.`,
     }[mode];
-    const panel = await channel.send({
+    const branded = mode === 'wallet' &&
+      i.guildId === CLUB_GUILD &&
+      channel.id === WELCOME_CHANNEL;
+
+    const panel = await channel.send(branded
+      ? buildEntrance(gate)
+      : {
       embeds: [new EmbedBuilder().setColor(COLORS.flag).setTitle('🚪 The door')
         .setDescription([
           how,
@@ -580,8 +698,28 @@ async function cmdBouncer(i) {
     }).catch((e) => e);
     if (panel instanceof Error) return reply(i, `Couldn't post in ${channel}: ${panel.message}`);
     const old = store.get('gate');
-    if (old?.messageId && old.channelId) client.channels.cache.get(old.channelId)?.messages?.delete(old.messageId).catch(() => {});
-    store.set('gate', { channelId: channel.id, roleId: role.id, messageId: panel.id, ...gate });
+
+    try {
+      store.set('gate', {
+        channelId: channel.id,
+        roleId: role.id,
+        messageId: panel.id,
+        ...gate
+      });
+    } catch {
+      if (old) store.data.settings.gate = old;
+      else delete store.data.settings.gate;
+
+      await panel.delete().catch(() => {});
+
+      return reply(i,
+        'Admission state could not be saved. Previous configuration retained.'
+      );
+    }
+
+    // Preserve the previous message for controlled cleanup.
+    // The active message binding prevents stale admission.
+
     await modlog({ content: `🛠️ ${i.user} turned the gate **on** (${mode}${mode !== 'button' ? `: ${gateLabel(gate)}` : ''}): ${channel} → ${role}`, allowedMentions: { parse: [] } });
     return reply(i, [
       `Gate is on in **${mode}** mode. The button is in ${channel}; getting through gives **${role.name}**.`,
@@ -892,6 +1030,10 @@ async function cmdHolder(i) {
 
 async function gateButton(i) {
   const gate = store.get('gate');
+  if (!authorizedPanel(i, gate, cfg.guildId)) {
+    return reply(i, 'This entrance is no longer active. Use the official welcome panel.');
+  }
+
   if (!gate) return reply(i, 'The door is open. No gate right now.');
   const member = await i.guild.members.fetch(i.user.id).catch(() => null);
   if (!member) return reply(i, 'Something went wrong. Try again.');
@@ -924,6 +1066,10 @@ async function gateButton(i) {
   }
 
   try {
+    if (store.get('gate') !== gate ||
+        !authorizedPanel(i, gate, cfg.guildId)) {
+      return reply(i, 'The entrance changed during verification. Please try again.');
+    }
     await member.roles.add(gate.roleId, `Bouncer: entered through the gate (${gate.mode ?? 'button'})`);
   } catch (e) {
     await modlog({ content: `⚠️ Gate failed for ${i.user}: ${e.message}. Check Bouncer's role is above the gate role.` });
