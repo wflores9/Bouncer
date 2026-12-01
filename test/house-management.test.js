@@ -7,7 +7,7 @@ import { ChannelType, MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { CLUB_GUILD } from '../src/panel-control.js';
 import { Store } from '../src/store.js';
 import { commands } from '../src/commands.js';
-import { HOUSE_CHANNEL, HOUSE_STAFF, HOUSE_THREADS, HOUSE_KEY, ARTWORK_SIZE,
+import { HOUSE_CHANNEL, HOUSE_STAFF, HOUSE_THREADS, HOUSE_KEY, ARTWORK_SIZE, ARTWORK_SHA256, houseDiagnostic,
   authorizedHouse, validateHouse, approvedArtwork, downloadArtwork, buildHouse, publishHouse, houseStatus } from '../src/house-management.js';
 
 const OWNER='111111111111111111', BOT='222222222222222222', MSG='333333333333333333', NONCE='444444444444444444';
@@ -116,4 +116,29 @@ test('uncertain install stays quarantined after real Store reload', async()=>{
     await assert.rejects(publishHouse(f.args),/quarantined/);
     assert.equal(sends,1);
   } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('current artwork fingerprint and obsolete artwork rejected before download',async()=>{
+  assert.equal(ARTWORK_SIZE,2249737);
+  assert.equal(ARTWORK_SHA256,'cdc5ef10b2ffb6bd97e3ee9f1646b2f686b6c1f2cf69dc93a64e472c6390146e');
+  await assert.rejects(downloadArtwork({id:MSG,size:2751648,contentType:'image/png'},()=>assert.fail('network called')),e=>houseDiagnostic(e,new Store()).code==='ARTWORK_METADATA');
+});
+test('missing artwork produces specific error',async()=>{
+  await assert.rejects(downloadArtwork(null,()=>assert.fail('network called')),e=>houseDiagnostic(e,new Store()).code==='ARTWORK_MISSING');
+});
+test('thread fetch diagnostic names destination without exposing provider data',async()=>{
+  const g=guild(),get=g.channels.fetch;
+  g.channels.fetch=async id=>{if(id===HOUSE_THREADS[1].id)throw Error('secret provider URL');return get(id);};
+  await assert.rejects(validateHouse(g),e=>{
+    const r=houseDiagnostic(e,new Store());
+    return r.code==='THREAD_FETCH' && r.message.includes(HOUSE_THREADS[1].id) && !r.message.includes('secret');
+  });
+});
+test('diagnostics redact unexpected exceptions and preserve quarantine',()=>{
+  const store=new Store(),error=Error('secret URL');
+  assert.equal(houseDiagnostic(error,store).code,'UNEXPECTED');
+  assert.ok(!houseDiagnostic(error,store).message.includes('secret'));
+  store.set(HOUSE_KEY,{state:'pending',channelId:HOUSE_CHANNEL});
+  assert.equal(houseDiagnostic(error,store).code,'QUARANTINED');
+  assert.match(houseDiagnostic(error,store).message,/Do not resend/);
 });

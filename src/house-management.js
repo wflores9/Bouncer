@@ -9,8 +9,8 @@ import { CLUB_GUILD } from './panel-control.js';
 export const HOUSE_CHANNEL = '1577205626788905054';
 export const HOUSE_STAFF = '1554585391649128580';
 export const HOUSE_KEY = 'managedHousePanelV1';
-export const ARTWORK_SHA256 = 'df42e445355cf11044d4c085d12b04abe9a8176b178d0b38b32c9632ba1275c5';
-export const ARTWORK_SIZE = 2751648;
+export const ARTWORK_SHA256 = 'cdc5ef10b2ffb6bd97e3ee9f1646b2f686b6c1f2cf69dc93a64e472c6390146e';
+export const ARTWORK_SIZE = 2249737;
 export const HOUSE_THREADS = Object.freeze([
   Object.freeze({ id: '1577325842017558579', label: 'Meet the Cast', emoji: '🎭', title: 'THE CAST', copy: "Meet the personalities who bring Terry's world to life." }),
   Object.freeze({ id: '1577325888322928711', label: 'Explore the Soundtrack', emoji: '🎷', title: 'THE SOUNDTRACK', copy: 'Original music. Late nights. The sound of the city.' }),
@@ -25,16 +25,29 @@ export function authorizedHouse(i, configuredGuild) {
     i.memberPermissions?.has(PermissionFlagsBits.Administrator));
 }
 
+class HouseFailure extends Error {
+  constructor(code, message) { super(message); this.code = code; }
+}
+export function houseDiagnostic(error, store) {
+  const record = store.get(HOUSE_KEY);
+  if (record && record.state !== 'installed') return { code: 'QUARANTINED', message: 'Do not resend. Manual review of the installation record is required.' };
+  return error instanceof HouseFailure ? { code: error.code, message: error.message } :
+    { code: 'UNEXPECTED', message: 'Unexpected failure. Check the installation record before retrying.' };
+}
 export async function validateHouse(guild) {
-  if (guild?.id !== CLUB_GUILD) throw new Error('Wrong guild.');
-  const channel = await guild.channels.fetch(HOUSE_CHANNEL, { force: true });
+  if (guild?.id !== CLUB_GUILD) throw new HouseFailure('GUILD', 'Wrong guild.');
+  let channel;
+  try { channel = await guild.channels.fetch(HOUSE_CHANNEL, { force: true }); }
+  catch { throw new HouseFailure('HOUSE_FETCH', 'Bouncer cannot fetch The House channel. Check View Channel permission.'); }
   if (channel?.id !== HOUSE_CHANNEL || channel.guildId !== CLUB_GUILD ||
-      channel.type !== ChannelType.GuildText) throw new Error('Invalid House channel.');
+      channel.type !== ChannelType.GuildText) throw new HouseFailure('HOUSE_IDENTITY', 'The House is not the approved guild text channel.');
   for (const t of HOUSE_THREADS) {
-    const thread = await guild.channels.fetch(t.id, { force: true });
+    let thread;
+    try { thread = await guild.channels.fetch(t.id, { force: true }); }
+    catch { throw new HouseFailure('THREAD_FETCH', 'Cannot fetch ' + t.title + ' (' + t.id + '). Check thread access.'); }
     if (thread?.id !== t.id || thread.guildId !== CLUB_GUILD ||
         thread.parentId !== HOUSE_CHANNEL || thread.type !== ChannelType.PublicThread) {
-      throw new Error('Invalid House thread.');
+      throw new HouseFailure('THREAD_IDENTITY', t.title + ' (' + t.id + ') is not the approved public thread under The House.');
     }
   }
   return channel;
@@ -46,18 +59,21 @@ export function approvedArtwork(bytes) {
 }
 
 export async function downloadArtwork(attachment, request = fetch) {
-  if (!attachment || attachment.size !== ARTWORK_SIZE ||
+  if (!attachment) throw new HouseFailure('ARTWORK_MISSING', 'Attach the current approved PNG in the artwork option.');
+  if (attachment.size !== ARTWORK_SIZE ||
       attachment.contentType !== 'image/png' || !/^\d{17,20}$/.test(attachment.id)) {
-    throw new Error('Attach the original approved PNG.');
+    throw new HouseFailure('ARTWORK_METADATA', 'Attach the current approved PNG as a file (2,249,737 bytes), not old artwork or a recompressed image.');
   }
   const u = new URL(attachment.url);
   if (u.origin !== 'https://cdn.discordapp.com' || u.username || u.password ||
       u.hash || !new RegExp('^/(?:attachments|ephemeral-attachments)/\\d{17,20}/' +
         attachment.id + '/[^/]+$').test(u.pathname)) {
-    throw new Error('Untrusted artwork source.');
+    throw new HouseFailure('ARTWORK_SOURCE', 'Untrusted artwork source.');
   }
-  const response = await request(u.href, { redirect: 'error', signal: AbortSignal.timeout(15000) });
-  if (!response.ok || !response.body) throw new Error('Artwork unavailable.');
+  let response;
+  try { response = await request(u.href, { redirect: 'error', signal: AbortSignal.timeout(15000) }); }
+  catch { throw new HouseFailure('ARTWORK_FETCH', 'Discord artwork download failed.'); }
+  if (!response.ok || !response.body) throw new HouseFailure('ARTWORK_FETCH', 'Artwork unavailable.');
   const reader = response.body.getReader();
   const chunks = [];
   let length = 0;
@@ -66,12 +82,12 @@ export async function downloadArtwork(attachment, request = fetch) {
       const { done, value } = await reader.read();
       if (done) break;
       length += value.byteLength;
-      if (length > ARTWORK_SIZE) throw new Error('Artwork exceeds approved size.');
+      if (length > ARTWORK_SIZE) throw new HouseFailure('ARTWORK_SIZE', 'Artwork exceeds approved size.');
       chunks.push(Buffer.from(value));
     }
   } finally { await reader.cancel().catch(() => {}); }
   const bytes = Buffer.concat(chunks);
-  if (!approvedArtwork(bytes)) throw new Error('Artwork does not match the approved PNG.');
+  if (!approvedArtwork(bytes)) throw new HouseFailure('ARTWORK_HASH', 'Artwork does not match the approved PNG.');
   return bytes;
 }
 
@@ -100,7 +116,7 @@ function checkOwned(message, channel, botId, expectedId) {
   if (!message || !/^\d{17,20}$/.test(message.id) ||
       (expectedId && message.id !== expectedId) ||
       message.channelId !== channel.id || message.author?.id !== botId || message.webhookId) {
-    throw new Error('House panel ownership or identity mismatch.');
+    throw new HouseFailure('OWNERSHIP', 'House panel ownership or identity mismatch.');
   }
 }
 
@@ -114,13 +130,15 @@ export async function publishHouse({ channel, store, botId, actorId, nonce, atta
   if (prior) {
     if (prior.channelId !== HOUSE_CHANNEL || prior.state !== 'installed' ||
         !/^\d{17,20}$/.test(prior.messageId)) throw new Error('Install quarantined; manual review required.');
-    message = await channel.messages.fetch({ message: prior.messageId, force: true });
+    try { message = await channel.messages.fetch({ message: prior.messageId, force: true }); }
+    catch { throw new HouseFailure('PANEL_FETCH', 'Existing panel cannot be fetched. No replacement will be sent.'); }
     checkOwned(message, channel, botId, prior.messageId);
   } else {
     if (!/^\d{17,20}$/.test(nonce) || !/^\d{17,20}$/.test(actorId)) throw new Error('Invalid operation identity.');
     const bytes = await load(attachment);
     const pending = { channelId: HOUSE_CHANNEL, state: 'pending', actorId, nonce, artworkSha256: ARTWORK_SHA256, startedAt: new Date().toISOString() };
-    store.set(HOUSE_KEY, pending);
+    try { store.set(HOUSE_KEY, pending); }
+    catch { throw new HouseFailure('PERSIST_INTENT', 'Could not save installation intent. No panel sent.'); }
     message = await channel.send({ ...buildHouse(bytes), nonce, enforceNonce: true });
     checkOwned(message, channel, botId);
     store.set(HOUSE_KEY, { ...pending, state: 'installed', messageId: message.id, installedAt: new Date().toISOString() });
