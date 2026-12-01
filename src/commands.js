@@ -137,4 +137,15 @@ const holder = new SlashCommandBuilder()
   .addSubcommand((s) => s.setName('list').setDescription('Show holder rules'))
   .addSubcommand((s) => s.setName('sync').setDescription('Re-check every linked wallet now'));
 
-export const commands = [bouncer, warn, unwarn, cases, wallet, xrpl, holder].map((c) => c.toJSON());
+const penthouse = new SlashCommandBuilder()
+  .setName('penthouse')
+  .setDescription('Owner-only private Penthouse panel management')
+  .setDefaultMemberPermissions(P.Administrator)
+  .addSubcommand(s=>s.setName('install').setDescription('Install or verify the approved private panel')
+    .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved PNG for first installation')))
+  .addSubcommand(s=>s.setName('status').setDescription('Verify private channel and recorded panel'))
+  .addSubcommand(s=>s.setName('recover').setDescription('Recover a confirmed missing private panel')
+    .addStringOption(o=>o.setName('message-id').setDescription('Exact recorded missing message ID').setRequired(true))
+    .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved PNG').setRequired(true)));
+
+export const commands = [bouncer, warn, unwarn, cases, wallet, xrpl, holder, penthouse].map((c) => c.toJSON());

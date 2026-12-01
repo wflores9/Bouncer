@@ -1,3 +1,4 @@
+import { authorizedPenthouse, validatePenthouse, publishPenthouse, penthouseStatus, penthouseDiagnostic } from './penthouse.js';
 import { authorizedLounge, validateLounge, publishLounge, loungeStatus, loungeDiagnostic } from './lounge.js';
 import { authorizedCollection, validateCollection, publishCollection, collectionStatus, collectionDiagnostic } from './collection.js';
 import { authorizedNightshift, validateNightshift, publishNightshift, nightshiftStatus, nightshiftDiagnostic } from './nightshift.js';
@@ -1355,7 +1356,37 @@ async function appealForm(i) {
   return i.reply({ content: '📨 Appeal sent. A mod will review it; you may hear back here or in the server.' });
 }
 
-const HANDLERS = { bouncer: cmdBouncer, warn: cmdWarn, unwarn: cmdUnwarn, cases: cmdCases, wallet: cmdWallet, xrpl: cmdXrpl, holder: cmdHolder };
+async function cmdPenthouse(i) {
+  const sub = i.options.getSubcommand();
+  if (['install', 'status', 'recover'].includes(sub)) {
+    if (!authorizedPenthouse(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Penthouse from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validatePenthouse(i.guild);
+        if (sub === 'status') {
+          const content = await penthouseStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishPenthouse({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'Penthouse installed: ' : 'Penthouse already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = penthouseDiagnostic(error, store);
+        console.warn('Penthouse operation stopped:', d.code);
+        const record = store.get('managedPenthousePanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
+
+  return reply(i, 'Unsupported Penthouse operation.');
+}
+
+const HANDLERS = { penthouse: cmdPenthouse, bouncer: cmdBouncer, warn: cmdWarn, unwarn: cmdUnwarn, cases: cmdCases, wallet: cmdWallet, xrpl: cmdXrpl, holder: cmdHolder };
 
 client.on(Events.InteractionCreate, async (i) => {
   try {
