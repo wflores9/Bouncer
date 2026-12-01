@@ -17,7 +17,7 @@ import {Store} from '../src/store.js';
 import {commands} from '../src/commands.js';
 import {REPORTS_KEY,REPORTS_CHANNEL,ARTWORK_SIZE,ARTWORK_SHA256,SECTIONS,authorizedReports,
  configuredDestination,validateReports,approvedReportsArtwork,downloadReportsArtwork,
- buildReports,publishReports,reportsStatus,reportsDiagnostic,verifyFirstInstallHistory} from '../src/reports.js';
+ buildReports,publishReports,reportsStatus,reportsDiagnostic,verifyFirstInstallHistory,TICKET_TOOL_ID,findTicketPanel,reportsLinkComponents,linkReports} from '../src/reports.js';
 const ID=REPORTS_CHANNEL,BOT='222222222222222222',OWNER='333333333333333333',MSG='444444444444444444',NONCE='555555555555555555',OLD='666666666666666666';
 const missing=()=>Object.assign(Error('missing'),{status:404,code:10008});
 function fixture(store=new Store()){
@@ -114,7 +114,7 @@ test('Backroom commands preserve all existing Bouncer and Penthouse commands',()
  assert.deepEqual(commands.find(c=>c.name==='penthouse').options.map(o=>o.name),['install','status','recover']);
  const group=commands.find(c=>c.name==='backroom');
  assert.equal(group.default_member_permissions,String(PermissionFlagsBits.Administrator));
- assert.deepEqual(group.options.map(o=>o.name),['ledger','ledger-status','ledger-recover','terrycheck','terrycheck-status','terrycheck-recover','builders','builders-status','builders-recover','reports','reports-status','reports-recover']);
+ assert.deepEqual(group.options.map(o=>o.name),['ledger','ledger-status','ledger-recover','terrycheck','terrycheck-status','terrycheck-recover','builders','builders-status','builders-recover','reports','reports-status','reports-recover','reports-link']);
  assert.deepEqual(group.options[9].options.map(o=>o.name),['artwork']);
  assert.deepEqual(group.options[11].options.map(o=>[o.name,o.required]),[['message-id',true],['artwork',true]]);
 });
@@ -189,4 +189,64 @@ test('existing Ticket Tool panel and pinned guidance survive installation and re
  const prior={state:'installed',channelId:ID,messageId:'888888888888888888'};f.store.set(REPORTS_KEY,prior);
  f.channel.messages.fetch=async o=>{if(o.message)throw missing();return o.before?new Map():new Map([[OLD,ticket],[guidance.id,guidance]]);};
  assert.equal((await publishReports({...f.args,recoveryId:prior.messageId})).created,true);assert.equal(f.sends(),2);assert.equal(ticket.pinned,true);assert.equal(guidance.pinned,true);assert.deepEqual(f.store.get(REPORTS_KEY).supersededRecord,prior);
+});
+
+const TICKET='888888888888888888';
+const url='https://discord.com/channels/'+CLUB_GUILD+'/'+ID+'/'+TICKET;
+function linkFixture(){
+ const f=fixture(),prior={state:'installed',channelId:ID,messageId:MSG,artworkSha256:ARTWORK_SHA256};
+ f.store.set(REPORTS_KEY,prior);
+ let edits=0;
+ const ticket={id:TICKET,channelId:ID,author:{id:TICKET_TOOL_ID,bot:true},embeds:[{description:'🚨 **REPORT IT PRIVATELY**'}],components:[{type:1,components:[{type:2,style:4,label:'Report privately',custom_id:'ticket_fixture'}]}]};
+ ticket.edit=ticket.delete=()=>assert.fail('Ticket Tool mutated');
+ f.message.components=buildReports(Buffer.from('fixture')).components.map(c=>c.toJSON());
+ f.message.pinned=true;
+ f.message.edit=async payload=>{edits++;assert.deepEqual(Object.keys(payload).sort(),['allowedMentions','components']);f.message.components=payload.components;return f.message;};
+ f.channel.messages.fetch=async o=>o.message?(o.message===MSG?f.message:ticket):o.before?new Map():new Map([[TICKET,ticket],[MSG,f.message]]);
+ return {...f,prior,ticket,edits:()=>edits};
+}
+test('link command is appended with no arguments',()=>{
+ const c=commands.find(c=>c.name==='backroom').options.at(-1);assert.equal(c.name,'reports-link');assert.equal(c.options?.length??0,0);
+});
+test('link inserts only one native jump button in private reporting; preserves gallery and all original components',()=>{
+ const f=linkFixture(),before=f.message.components[0];
+ const next=reportsLinkComponents(f.message,TICKET)[0];
+ const idx=before.components.findIndex(c=>c.type===10&&c.content.startsWith('## 🎫 PRIVATE REPORTING'))+1;
+ assert.deepEqual(next.components.slice(0,idx),before.components.slice(0,idx));
+ assert.deepEqual(next.components.slice(idx+1),before.components.slice(idx));
+ assert.equal(next.components[idx].components[0].url,url);
+ assert.equal(next.components[idx].components[0].style,5);
+ assert.equal(next.components[idx].components[0].label,'🚨 Report privately');
+ assert.equal(next.components[idx].components[0].custom_id,undefined);
+ assert.equal(reportsLinkComponents({components:[next]},TICKET),null);
+});
+test('link updates same installed message, is idempotent, and preserves store and pin',async()=>{
+ const f=linkFixture();assert.equal((await linkReports(f.args)).changed,true);assert.equal((await linkReports(f.args)).changed,false);
+ assert.equal(f.edits(),1);assert.equal(f.sends(),0);assert.equal(f.message.pinned,true);assert.equal(f.store.get(REPORTS_KEY),f.prior);assert.equal(f.store.get(BUILDERS_KEY),f.builders);
+});
+test('no enabled authentic Ticket Tool panel means no edit',async()=>{
+ for(const mutate of [t=>{t.author.id=OWNER;},t=>{t.author.bot=false;},t=>{t.webhookId=OLD;},t=>{t.embeds=[];},t=>{t.components[0].components[0].disabled=true;},t=>{t.components[0].components[0].custom_id=undefined;},t=>{t.components[0].components[0].style=5;}]){
+  const f=linkFixture();mutate(f.ticket);await assert.rejects(linkReports(f.args),e=>reportsDiagnostic(e,f.store).code==='TICKET_MISSING');assert.equal(f.edits(),0);
+ }
+});
+test('ambiguous Ticket Tool matches stop without editing',async()=>{
+ const f=linkFixture();const other={...f.ticket,id:OLD};f.channel.messages.fetch=async o=>o.message?f.message:o.before?new Map():new Map([[TICKET,f.ticket],[OLD,other]]);
+ await assert.rejects(linkReports(f.args),e=>reportsDiagnostic(e,f.store).code==='TICKET_AMBIGUOUS');assert.equal(f.edits(),0);
+});
+test('target disappearing or becoming disabled before edit is rejected',async()=>{
+ const f=linkFixture();f.args.revalidate=async()=>{f.ticket.components[0].components[0].disabled=true;return f.channel;};
+ await assert.rejects(linkReports(f.args),e=>reportsDiagnostic(e,f.store).code==='TICKET_IDENTITY');assert.equal(f.edits(),0);
+});
+test('missing install record, foreign panel, invalid layout and destination drift block edit',async()=>{
+ for(const mutate of [f=>f.store.set(REPORTS_KEY,undefined),f=>{f.message.author.id=OWNER;},f=>{f.message.components=[];},f=>{f.args.revalidate=async()=>({...f.channel,id:OLD});}]){
+  const f=linkFixture();mutate(f);await assert.rejects(linkReports(f.args));assert.equal(f.edits(),0);
+ }
+});
+test('existing mismatched link is never silently overwritten',()=>{
+ const f=linkFixture();f.message.components=reportsLinkComponents(f.message,TICKET);assert.throws(()=>reportsLinkComponents(f.message,OLD),/Manual review/);
+});
+test('Ticket Tool scan fails closed on pagination drift and read errors',async()=>{
+ for(const read of [async()=>{throw Error('unavailable');},async()=>null,async()=>new Map([[OLD,{id:OLD,channelId:ID,author:{id:OWNER}}]])]){
+  const f=linkFixture();f.channel.messages.fetch=read;await assert.rejects(findTicketPanel(f.channel,BOT));
+ }
 });

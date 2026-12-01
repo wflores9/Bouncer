@@ -1,4 +1,4 @@
-import { authorizedReports, validateReports, publishReports, reportsStatus, reportsDiagnostic } from './reports.js';
+import { authorizedReports, validateReports, publishReports, reportsStatus, reportsDiagnostic, linkReports } from './reports.js';
 import { authorizedBuilders, validateBuilders, publishBuilders, buildersStatus, buildersDiagnostic } from './builders.js';
 import { authorizedTerryCheck, validateTerryCheck, publishTerryCheck, terrycheckStatus, terrycheckDiagnostic } from './terrycheck.js';
 import { authorizedLedger, validateLedger, publishLedger, ledgerStatus, ledgerDiagnostic } from './ledger.js';
@@ -1464,7 +1464,7 @@ async function cmdBackroom(i) {
       }
     }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
   }
-  if (['reports','reports-status','reports-recover'].includes(sub)) {
+  if (['reports','reports-status','reports-recover','reports-link'].includes(sub)) {
     if (!authorizedReports(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Reports from the official staff channel.');
     await i.deferReply({ flags: EPH });
     return panelLock.run(async () => {
@@ -1473,6 +1473,10 @@ async function cmdBackroom(i) {
         if (sub === 'reports-status') {
           const content = await reportsStatus({ channel, store, botId: client.user.id });
           return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        if (sub === 'reports-link') {
+          const result = await linkReports({ channel, store, botId: client.user.id, revalidate:()=>validateReports(i.guild) });
+          return i.editReply({ content: (result.changed ? 'Reports link installed: ' : 'Reports link already verified: ')+result.message.url+'\nOriginal Ticket Tool control: '+result.ticketUrl, allowedMentions:{parse:[]} });
         }
         const result = await publishReports({ channel, store, botId: client.user.id,
           actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),

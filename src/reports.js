@@ -209,3 +209,96 @@ export async function publishReports({channel,channelId,store,botId,actorId,nonc
   if(!pinned){try{const current=await revalidate();checkChannel(current,id);requireAccess(current,botId,false);await message.pin('Approved Reports panel');pinned=true;}catch{/* owner may pin manually after verifying channel identity */}}
   return {message,created,pinned};
 }
+
+export const TICKET_TOOL_ID = '557628352828014614';
+const REPORT_LINK_LABEL = '🚨 Report privately';
+const reportLink = id => 'https://discord.com/channels/'+CLUB_GUILD+'/'+REPORTS_CHANNEL+'/'+id;
+const normalized = value => String(value??'').normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+const json = component => typeof component?.toJSON==='function'?component.toJSON():component;
+
+function isTicketPanel(message){
+  if(message.author?.id!==TICKET_TOOL_ID||message.author.bot!==true||message.webhookId)return false;
+  const embeds=message.embeds??[];
+  if(!Array.isArray(embeds)||!Array.isArray(message.components))return false;
+  const headings=[message.content,...embeds.flatMap(e=>[e.title,e.description,...(e.fields??[]).map(x=>x.name)])];
+  if(!headings.some(t=>normalized(t).includes('report it privately')))return false;
+  const buttons=message.components.map(json).filter(r=>r?.type===1&&Array.isArray(r.components)).flatMap(r=>r.components);
+  const matches=buttons.filter(b=>b?.type===2&&normalized(b.label)==='report privately'&&
+    [1,2,3,4].includes(b.style)&&!b.disabled&&typeof b.custom_id==='string'&&b.custom_id.length>0&&!b.url);
+  return matches.length===1;
+}
+
+// Scan only this verified channel; never log or persist message contents.
+export async function findTicketPanel(channel,botId){
+  checkChannel(channel,REPORTS_CHANNEL);requireAccess(channel,botId,false);
+  let before,found;
+  for(let page=0;page<21;page++){
+    let history;try{history=await channel.messages.fetch({limit:100,cache:false,...(before?{before}:{})});}
+    catch{stop('TICKET_HISTORY','Cannot verify the original Ticket Tool panel. Nothing edited.');}
+    if(!history||typeof history.values!=='function'||!Number.isInteger(history.size)||history.size<0||history.size>100)
+      stop('TICKET_HISTORY','Invalid Reports history. Nothing edited.');
+    if(history.size===0){if(!found)stop('TICKET_MISSING','No unique enabled Report privately Ticket Tool panel found. Nothing edited.');return found;}
+    if(page===20)stop('TICKET_HISTORY_LIMIT','Cannot complete the bounded Ticket Tool review. Nothing edited.');
+    let oldest=null,count=0;const seen=new Set();
+    for(const message of history.values()){
+      count++;
+      if(!idOk(message?.id)||message.channelId!==channel.id||!idOk(message.author?.id)||seen.has(message.id)||
+        (before&&BigInt(message.id)>=BigInt(before)))stop('TICKET_HISTORY','Inconsistent Reports history. Nothing edited.');
+      seen.add(message.id);
+      if(isTicketPanel(message)){if(found)stop('TICKET_AMBIGUOUS','Multiple matching Ticket Tool panels. Nothing edited.');found=message;}
+      if(oldest===null||BigInt(message.id)<BigInt(oldest))oldest=message.id;
+    }
+    if(count!==history.size||oldest===null)stop('TICKET_HISTORY','Incomplete Reports history. Nothing edited.');
+    before=oldest;
+  }
+  stop('TICKET_HISTORY_LIMIT','Cannot complete Ticket Tool review. Nothing edited.');
+}
+async function recheckTicket(channel,id){
+  let message;try{message=await channel.messages.fetch({message:id,force:true,cache:false});}
+  catch{stop('TICKET_FETCH','Original Ticket Tool message could not be reverified. Nothing edited.');}
+  if(message?.id!==id||message.channelId!==REPORTS_CHANNEL||!isTicketPanel(message))
+    stop('TICKET_IDENTITY','Original reporting control changed or is disabled. Nothing edited.');
+  return message;
+}
+
+// Preserve every existing component and attachment. Insert only one native link row.
+export function reportsLinkComponents(message,ticketId){
+  if(!idOk(ticketId)||!Array.isArray(message.components)||message.components.length!==1)
+    stop('PANEL_LAYOUT','Unexpected Reports layout. Nothing edited.');
+  const container=json(message.components[0]);
+  if(container?.type!==17||container.accent_color!==0xD4AF37||!Array.isArray(container.components))
+    stop('PANEL_LAYOUT','Expected approved Reports container. Nothing edited.');
+  const children=container.components;
+  const headings=children.map((x,i)=>x.type===10&&x.content?.startsWith('## 🎫 PRIVATE REPORTING\n')?i:-1).filter(i=>i>=0);
+  if(headings.length!==1)stop('PANEL_LAYOUT','Private reporting section not unique. Nothing edited.');
+  const at=headings[0]+1,url=reportLink(ticketId);
+  const row=new ActionRowBuilder().addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(REPORT_LINK_LABEL).setURL(url)).toJSON();
+  const existing=children.flatMap((x,i)=>x.type===1&&Array.isArray(x.components)?x.components.filter(b=>b.label===REPORT_LINK_LABEL).map(b=>({b,i,row:x})):[]);
+  if(existing.length){
+    if(existing.length!==1||existing[0].i!==at||existing[0].row.components.length!==1||existing[0].b.style!==ButtonStyle.Link||existing[0].b.custom_id)
+      stop('PANEL_LAYOUT','Unexpected existing reporting button. Nothing edited.');
+    if(existing[0].b.url===url&&!existing[0].b.disabled)return null;
+    stop('PANEL_LINK_CHANGED','Existing reporting link differs. Manual review required.');
+  }
+  // Do not rebuild the gallery or upload a replacement image.
+  return [{...container,components:[...children.slice(0,at),row,...children.slice(at)]}];
+}
+export async function linkReports({channel,store,botId,revalidate=()=>validateReports(channel.guild)}){
+  checkChannel(channel,REPORTS_CHANNEL);requireAccess(channel,botId,true);
+  const prior=store.get(REPORTS_KEY);checkRecord(prior,REPORTS_CHANNEL);
+  const original=await fetchRecorded(channel,prior,botId);
+  const target=await findTicketPanel(channel,botId);
+  if(target.id===original.id)stop('TICKET_IDENTITY','Cannot link to the Reports panel itself.');
+  channel=await revalidate();checkChannel(channel,REPORTS_CHANNEL);requireAccess(channel,botId,true);
+  if(store.get(REPORTS_KEY)!==prior)stop('RECORD','Installation record changed.');
+  const message=await fetchRecorded(channel,prior,botId);
+  await recheckTicket(channel,target.id);
+  const components=reportsLinkComponents(message,target.id);
+  if(!components)return {message,changed:false,ticketUrl:reportLink(target.id)};
+  let edited;
+  try{edited=await message.edit({components,allowedMentions:{parse:[]}});}
+  catch{stop('PANEL_EDIT','Reports edit was not confirmed. Run reports-link again to verify before retrying.');}
+  checkOwned(edited,channel,botId,prior.messageId);
+  if(reportsLinkComponents(edited,target.id)!==null)stop('PANEL_EDIT','Reports link not confirmed after edit. Verify manually.');
+  return {message:edited,changed:true,ticketUrl:reportLink(target.id)};
+}
