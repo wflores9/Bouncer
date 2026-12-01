@@ -8,7 +8,7 @@ import { CLUB_GUILD } from '../src/panel-control.js';
 import { Store } from '../src/store.js';
 import { commands } from '../src/commands.js';
 import { HOUSE_CHANNEL, HOUSE_STAFF, HOUSE_THREADS, HOUSE_SOUNDTRACK, HOUSE_KEY, ARTWORK_SIZE, ARTWORK_SHA256, houseDiagnostic, isMissingPanel,
-  authorizedHouse, validateHouse, approvedArtwork, downloadArtwork, buildHouse, publishHouse, houseStatus, refreshHouse } from '../src/house-management.js';
+  authorizedHouse, validateHouse, approvedArtwork, downloadArtwork, buildHouse, publishHouse, houseStatus, refreshHouse, verifyHouseStatus } from '../src/house-management.js';
 
 const OWNER='111111111111111111', BOT='222222222222222222', MSG='333333333333333333', NONCE='444444444444444444';
 const identity=()=>({guildId:CLUB_GUILD,channelId:HOUSE_STAFF,guild:{id:CLUB_GUILD,ownerId:OWNER},user:{id:OWNER},
@@ -21,7 +21,7 @@ const fixture=()=>{
   }};
   return {store,channel,message,args:{store,channel,botId:BOT,actorId:OWNER,nonce:NONCE,load:async()=>Buffer.from('fixture')},sends:()=>sends,pins:()=>pins};
 };
-const guild=()=>({id:CLUB_GUILD,channels:{fetch:async id=>{if(![HOUSE_CHANNEL,HOUSE_SOUNDTRACK].includes(id))throw Error('legacy thread unavailable');return {id,guildId:CLUB_GUILD,type:ChannelType.GuildText};}}});
+const guild=()=>({id:CLUB_GUILD,channels:{fetch:async id=>{if(id!==HOUSE_CHANNEL)throw Error('any non-House lookup forbidden');return {id,guildId:CLUB_GUILD,type:ChannelType.GuildText};}}});
 
 test('owner, administrator, guild and exact staff channel required',()=>{
   assert.equal(authorizedHouse(identity(),CLUB_GUILD),true);
@@ -29,19 +29,21 @@ test('owner, administrator, guild and exact staff channel required',()=>{
     assert.equal(authorizedHouse({...identity(),...change},CLUB_GUILD),false);
   assert.equal(authorizedHouse(identity(),'wrong'),false);
 });
-test('only approved House and dedicated Soundtrack text channel; no legacy thread lookup',async()=>{
+test('only approved House channel; no dependency on Soundtrack or threads',async()=>{
   assert.equal((await validateHouse(guild())).id,HOUSE_CHANNEL);
   for(const change of [{guildId:'wrong'},{type:ChannelType.PublicThread},{id:'wrong'}]){
-    const g=guild(),fetch=g.channels.fetch;g.channels.fetch=async id=>id===HOUSE_SOUNDTRACK?{...await fetch(id),...change}:fetch(id);
+    const g=guild(),fetch=g.channels.fetch;g.channels.fetch=async id=>id===HOUSE_CHANNEL?{...await fetch(id),...change}:fetch(id);
     await assert.rejects(validateHouse(g));
   }
 });
-test('panel native V2, exact links and no custom interaction or mentions',()=>{
+test('panel native V2, single editorial introduction and no navigation or mentions',()=>{
   const p=buildHouse(Buffer.from('fixture'));
   assert.equal(p.flags,MessageFlags.IsComponentsV2);
   const json=p.components[0].toJSON();assert.equal(json.accent_color,0xD4AF37);
   const buttons=json.components.filter(x=>x.type===1).flatMap(x=>x.components);
-  assert.deepEqual(buttons.map(x=>x.url),['https://discord.com/channels/'+CLUB_GUILD+'/'+HOUSE_SOUNDTRACK]);
+  assert.deepEqual(buttons,[]);assert.deepEqual(json.components.map(x=>x.type),[12,10,14,10]);
+  const body=JSON.stringify(json);for(const phrase of ['Every House Has a Story.','official characters, comics, episodes, artwork and lore','The culture behind the community.'])assert.ok(body.includes(phrase));
+  for(const phrase of ['THE CAST','THE CHRONICLES','THE SOUNDTRACK',HOUSE_SOUNDTRACK,...HOUSE_THREADS.map(x=>x.id)])assert.ok(!body.includes(phrase));
   assert.ok(buttons.every(x=>x.style===5&&!x.custom_id));assert.deepEqual(p.allowedMentions,{parse:[]});
 });
 test('commands additive and attachment optional for idempotent recheck',()=>{
@@ -126,12 +128,12 @@ test('current artwork fingerprint and obsolete artwork rejected before download'
 test('missing artwork produces specific error',async()=>{
   await assert.rejects(downloadArtwork(null,()=>assert.fail('network called')),e=>houseDiagnostic(e,new Store()).code==='ARTWORK_MISSING');
 });
-test('Soundtrack fetch diagnostic redacts provider data',async()=>{
+test('House fetch diagnostic redacts provider data',async()=>{
   const g=guild(),get=g.channels.fetch;
-  g.channels.fetch=async id=>{if(id===HOUSE_SOUNDTRACK)throw Error('secret provider URL');return get(id);};
+  g.channels.fetch=async id=>{if(id===HOUSE_CHANNEL)throw Error('secret provider URL');return get(id);};
   await assert.rejects(validateHouse(g),e=>{
     const r=houseDiagnostic(e,new Store());
-    return r.code==='SOUNDTRACK_FETCH' && r.message.includes('Soundtrack') && !r.message.includes('secret');
+    return r.code==='HOUSE_FETCH' && r.message.includes('House') && !r.message.includes('secret');
   });
 });
 test('diagnostics redact unexpected exceptions and preserve quarantine',()=>{
@@ -227,7 +229,7 @@ function refreshFixture(){
   f.store.set(HOUSE_KEY,prior);
   f.channel.guild={members:{me:{id:BOT}}};f.channel.permissionsFor=()=>({has:()=>true});
   const current=buildHouse(Buffer.from('fixture')).components[0].toJSON();
-  const legacy=[current.components[0],current.components[1]];
+  const legacy=[current.components[0],new TextDisplayBuilder().setContent('# Every House Has a Story.\nBehind the velvet rope lives a world of personalities, music and unforgettable nights.'.replace(/\n/g,'\n')).toJSON()];
   for(const section of HOUSE_THREADS){
     legacy.push(new SeparatorBuilder().setDivider(true).toJSON(),new TextDisplayBuilder().setContent('## '+section.emoji+' '+section.title+'\n'+section.copy).toJSON(),new ActionRowBuilder().addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(section.label).setEmoji(section.emoji).setURL('https://discord.com/channels/'+CLUB_GUILD+'/'+section.id)).toJSON());
   }
@@ -249,7 +251,7 @@ test('refresh edits exact recorded House once and retains original artwork, pin 
  assert.deepEqual(f.message.components[0].components[0],gallery);
  const body=JSON.stringify(f.message.components);
  for(const thread of HOUSE_THREADS)assert.ok(!body.includes(thread.id));
- assert.ok(body.includes(HOUSE_SOUNDTRACK));assert.ok(body.includes('THE CAST'));assert.ok(body.includes('THE CHRONICLES'));
+ for(const phrase of [HOUSE_SOUNDTRACK,'THE CAST','THE CHRONICLES','THE SOUNDTRACK'])assert.ok(!body.includes(phrase));assert.ok(body.includes('official characters, comics, episodes, artwork and lore'));
 });
 test('refresh rejects foreign ownership, bad records, artwork and unknown layout without editing',async()=>{
  for(const mutate of [
@@ -258,7 +260,7 @@ test('refresh rejects foreign ownership, bad records, artwork and unknown layout
   f=>{f.art.size=1;},f=>{f.message.components[0].components[1].content='different';},
   f=>{f.channel.permissionsFor=()=>({has:()=>false});},
   f=>{f.args.revalidate=async()=>({...f.channel,id:OWNER});},
-  f=>{f.args.revalidate=async()=>{throw Error('Soundtrack unavailable');};}
+  f=>{f.args.revalidate=async()=>{throw Error('House unavailable');};}
  ]){
   const f=refreshFixture();mutate(f);await assert.rejects(refreshHouse(f.args));assert.equal(f.edits(),0);assert.equal(f.sends(),0);
  }
@@ -272,4 +274,29 @@ test('ambiguous edit is retried by rechecking exact same message rather than sen
 test('refresh command is administrator-only and no artwork is required',()=>{
  const group=commands.find(c=>c.name==='soundtrack');assert.equal(group.default_member_permissions,String(PermissionFlagsBits.Administrator));
  assert.equal(group.options.find(x=>x.name==='house-refresh').options?.length??0,0);
+});
+
+test('status reports the actual missing message rather than treating a stale record as live',async()=>{
+ const f=refreshFixture();
+ f.channel.messages.fetch=async()=>{throw missing();};
+ await assert.rejects(verifyHouseStatus(f.args),e=>houseDiagnostic(e,f.store).code==='PANEL_MISSING');
+ assert.equal(f.sends(),0);assert.equal(f.edits(),0);
+});
+test('status checks existing current layout without editing',async()=>{
+ const f=refreshFixture();await refreshHouse(f.args);f.message.url='https://discord.com/channels/'+CLUB_GUILD+'/'+HOUSE_CHANNEL+'/'+MSG;
+ assert.match(await verifyHouseStatus(f.args),/layout: current/);assert.equal(f.edits(),1);
+});
+test('refresh also accepts the intermediate three-section House layout but removes all navigation',async()=>{
+ const f=refreshFixture(),c=f.message.components[0];
+ const sections=[
+ {emoji:'🎭',title:'THE CAST',copy:"Meet the personalities who bring Terry's world to life. Official character profiles, artwork and introductions are published here in The House."},
+ {emoji:'📖',title:'THE CHRONICLES',copy:"Comics, episodes and stories from the streets of Terry's world. Discover official lore and upcoming chapters right here in The House."},
+ {emoji:'🎷',title:'THE SOUNDTRACK',copy:'Original music. Late nights. The sound of the city. Visit our dedicated Soundtrack channel for the official records and listening links.'}];
+ const next=c.components.slice(0,2);
+ for(const s of sections)next.push(new SeparatorBuilder().setDivider(true).toJSON(),new TextDisplayBuilder().setContent('## '+s.emoji+' '+s.title+'\n'+s.copy).toJSON());
+ next.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Explore the Soundtrack').setEmoji('🎷').setURL('https://discord.com/channels/'+CLUB_GUILD+'/'+HOUSE_SOUNDTRACK)).toJSON(),...c.components.slice(-2));
+ c.components=next;
+ assert.equal((await refreshHouse(f.args)).changed,true);
+ assert.deepEqual(f.message.components[0].components.map(c=>c.type),[12,10,14,10]);
+ assert.equal(f.sends(),0);
 });

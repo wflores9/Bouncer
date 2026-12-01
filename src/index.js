@@ -8,7 +8,7 @@ import { authorizedPenthouse, validatePenthouse, publishPenthouse, penthouseStat
 import { authorizedLounge, validateLounge, publishLounge, loungeStatus, loungeDiagnostic } from './lounge.js';
 import { authorizedCollection, validateCollection, publishCollection, collectionStatus, collectionDiagnostic } from './collection.js';
 import { authorizedNightshift, validateNightshift, publishNightshift, nightshiftStatus, nightshiftDiagnostic } from './nightshift.js';
-import { authorizedHouse, validateHouse, publishHouse, houseStatus, houseDiagnostic, refreshHouse } from './house-management.js';
+import { authorizedHouse, validateHouse, publishHouse, houseStatus, houseDiagnostic, refreshHouse, verifyHouseStatus } from './house-management.js';
 import {
   MARQUEE_CHANNEL,
   publishMarquee,
@@ -645,8 +645,9 @@ async function cmdBouncer(i) {
       await i.deferReply({ flags: EPH });
       const record = houseStatus(store);
       try {
-        await validateHouse(i.guild);
-        return i.editReply({ content: record + '\nHouse and dedicated Soundtrack channel identities verified.', allowedMentions: { parse: [] } });
+        const channel = await validateHouse(i.guild);
+        const verified = await verifyHouseStatus({channel,store,botId:client.user.id});
+        return i.editReply({ content: record + '\n' + verified, allowedMentions: { parse: [] } });
       } catch (error) {
         const result = houseDiagnostic(error, store);
         return i.editReply({ content: record + '\n' + result.code + ': ' + result.message, allowedMentions: { parse: [] } });

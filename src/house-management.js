@@ -11,6 +11,7 @@ export const HOUSE_STAFF = '1554585391649128580';
 export const HOUSE_KEY = 'managedHousePanelV1';
 export const ARTWORK_SHA256 = 'cdc5ef10b2ffb6bd97e3ee9f1646b2f686b6c1f2cf69dc93a64e472c6390146e';
 export const ARTWORK_SIZE = 2249737;
+// Prior layout migration signature only; no Soundtrack validation or navigation.
 export const HOUSE_SOUNDTRACK = '1577440877792600074';
 // Historical layout signature only. Never fetch or publish links to these threads.
 export const HOUSE_THREADS = Object.freeze([
@@ -43,12 +44,6 @@ export async function validateHouse(guild) {
   catch { throw new HouseFailure('HOUSE_FETCH', 'Bouncer cannot fetch The House channel. Check View Channel permission.'); }
   if (channel?.id !== HOUSE_CHANNEL || channel.guildId !== CLUB_GUILD ||
       channel.type !== ChannelType.GuildText) throw new HouseFailure('HOUSE_IDENTITY', 'The House is not the approved guild text channel.');
-  let soundtrack;
-  try { soundtrack = await guild.channels.fetch(HOUSE_SOUNDTRACK, { force: true }); }
-  catch { throw new HouseFailure('SOUNDTRACK_FETCH', 'Cannot fetch the approved Soundtrack channel. Check channel access.'); }
-  if (soundtrack?.id !== HOUSE_SOUNDTRACK || soundtrack.guildId !== CLUB_GUILD ||
-      soundtrack.type !== ChannelType.GuildText)
-    throw new HouseFailure('SOUNDTRACK_IDENTITY', 'The Soundtrack is not the approved guild text channel.');
   return channel;
 }
 
@@ -90,18 +85,19 @@ export async function downloadArtwork(attachment, request = fetch) {
   return bytes;
 }
 
-const houseIntro = '# Every House Has a Story.\nBehind the velvet rope lives a world of personalities, music and unforgettable nights.';
+const legacyHouseIntro = '# Every House Has a Story.\nBehind the velvet rope lives a world of personalities, music and unforgettable nights.';
 const houseFooter = '*Original characters. Original culture.*\n— The Trustline Club';
-const houseSections = Object.freeze([
+const previousHouseSections = Object.freeze([
   { emoji:'🎭', title:'THE CAST', copy:"Meet the personalities who bring Terry's world to life. Official character profiles, artwork and introductions are published here in The House." },
   { emoji:'📖', title:'THE CHRONICLES', copy:"Comics, episodes and stories from the streets of Terry's world. Discover official lore and upcoming chapters right here in The House." },
   { emoji:'🎷', title:'THE SOUNDTRACK', copy:'Original music. Late nights. The sound of the city. Visit our dedicated Soundtrack channel for the official records and listening links.', id:HOUSE_SOUNDTRACK, label:'Explore the Soundtrack' }
 ]);
-function houseContainer(gallery, sections = houseSections) {
+const houseIntro = '# Every House Has a Story.\nBehind the velvet rope lives an entire universe of personalities, stories and unforgettable nights.\n\nDiscover the official characters, comics, episodes, artwork and lore of Trustline Terry.\n\nThis is where our stories come to life. The heart of the Club. The culture behind the community.';
+function houseContainer(gallery, sections = [], intro = houseIntro) {
   const text = content => new TextDisplayBuilder().setContent(content);
   const separator = () => new SeparatorBuilder().setDivider(true);
   const container = new ContainerBuilder().setAccentColor(0xD4AF37)
-    .addMediaGalleryComponents(gallery).addTextDisplayComponents(text(houseIntro));
+    .addMediaGalleryComponents(gallery).addTextDisplayComponents(text(intro));
   for (const t of sections) {
     container.addSeparatorComponents(separator())
       .addTextDisplayComponents(text('## ' + t.emoji + ' ' + t.title + '\n' + t.copy));
@@ -151,9 +147,10 @@ function existingHouseLayout(message) {
       new URL(media).pathname.endsWith('/the-house-header.png'))))fail();
   const signature=bodySignature(body);
   const current=houseContainer(houseGallery()).toJSON();
-  const legacy=houseContainer(houseGallery(),HOUSE_THREADS).toJSON();
+  const legacy=houseContainer(houseGallery(),HOUSE_THREADS,legacyHouseIntro).toJSON();
+  const previous=houseContainer(houseGallery(),previousHouseSections,legacyHouseIntro).toJSON();
   if(signature===bodySignature(current.components.slice(1)))return {state:'current',attachmentId:art.id};
-  if(signature!==bodySignature(legacy.components.slice(1)))fail();
+  if(signature!==bodySignature(legacy.components.slice(1))&&signature!==bodySignature(previous.components.slice(1)))fail();
   // Keep the already-published media gallery, no new files or attachments.
   return {state:'legacy',attachmentId:art.id,components:[{...container,components:[gallery,...current.components.slice(1)]}]};
 }
@@ -274,6 +271,16 @@ export async function publishHouse({ channel, store, botId, actorId, nonce, atta
   return { created, pinned, message };
 }
 
+export async function verifyHouseStatus({channel,store,botId}){
+  const record=store.get(HOUSE_KEY);
+  if(!record)return 'House channel verified. No installation record.';
+  if(record.state!=='installed'||record.channelId!==HOUSE_CHANNEL||!/^\d{17,20}$/.test(record.messageId))
+    throw new HouseFailure('RECORD','House installation record requires manual review.');
+  const message=await fetchRecordedPanel(channel,record);
+  checkOwned(message,channel,botId,record.messageId);
+  const layout=existingHouseLayout(message);
+  return 'House panel verified: '+message.url+' (layout: '+layout.state+'; pinned: '+Boolean(message.pinned)+').';
+}
 export function houseStatus(store) {
   const record = store.get(HOUSE_KEY);
   if (!record) return 'The House is not installed.';
