@@ -1,0 +1,2 @@
+# House consolidation
+Owner-only `/soundtrack house-refresh` in STAFF, shared panel lock. Validates House and dedicated Soundtrack channel IDs and guild/type. Edits only exact recorded Bouncer-owned legacy panel, retains existing artwork gallery and attachment, message ID, pin and installation record. Cast and Chronicles editorial content lives in The House. No old thread lookup or deletion. New install/recovery builds revised panel. No other panels, roles, tickets or Concierge changes. Repeat checks existing updated layout before editing. Live verification pending.

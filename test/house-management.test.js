@@ -3,12 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ChannelType, MessageFlags, PermissionFlagsBits } from 'discord.js';
+import { ChannelType, MessageFlags, PermissionFlagsBits, ActionRowBuilder, ButtonBuilder, ButtonStyle, TextDisplayBuilder, SeparatorBuilder } from 'discord.js';
 import { CLUB_GUILD } from '../src/panel-control.js';
 import { Store } from '../src/store.js';
 import { commands } from '../src/commands.js';
-import { HOUSE_CHANNEL, HOUSE_STAFF, HOUSE_THREADS, HOUSE_KEY, ARTWORK_SIZE, ARTWORK_SHA256, houseDiagnostic, isMissingPanel,
-  authorizedHouse, validateHouse, approvedArtwork, downloadArtwork, buildHouse, publishHouse, houseStatus } from '../src/house-management.js';
+import { HOUSE_CHANNEL, HOUSE_STAFF, HOUSE_THREADS, HOUSE_SOUNDTRACK, HOUSE_KEY, ARTWORK_SIZE, ARTWORK_SHA256, houseDiagnostic, isMissingPanel,
+  authorizedHouse, validateHouse, approvedArtwork, downloadArtwork, buildHouse, publishHouse, houseStatus, refreshHouse } from '../src/house-management.js';
 
 const OWNER='111111111111111111', BOT='222222222222222222', MSG='333333333333333333', NONCE='444444444444444444';
 const identity=()=>({guildId:CLUB_GUILD,channelId:HOUSE_STAFF,guild:{id:CLUB_GUILD,ownerId:OWNER},user:{id:OWNER},
@@ -21,7 +21,7 @@ const fixture=()=>{
   }};
   return {store,channel,message,args:{store,channel,botId:BOT,actorId:OWNER,nonce:NONCE,load:async()=>Buffer.from('fixture')},sends:()=>sends,pins:()=>pins};
 };
-const guild=()=>({id:CLUB_GUILD,channels:{fetch:async id=>id===HOUSE_CHANNEL?{id,guildId:CLUB_GUILD,type:ChannelType.GuildText}:{id,guildId:CLUB_GUILD,parentId:HOUSE_CHANNEL,type:ChannelType.PublicThread}}});
+const guild=()=>({id:CLUB_GUILD,channels:{fetch:async id=>{if(![HOUSE_CHANNEL,HOUSE_SOUNDTRACK].includes(id))throw Error('legacy thread unavailable');return {id,guildId:CLUB_GUILD,type:ChannelType.GuildText};}}});
 
 test('owner, administrator, guild and exact staff channel required',()=>{
   assert.equal(authorizedHouse(identity(),CLUB_GUILD),true);
@@ -29,10 +29,10 @@ test('owner, administrator, guild and exact staff channel required',()=>{
     assert.equal(authorizedHouse({...identity(),...change},CLUB_GUILD),false);
   assert.equal(authorizedHouse(identity(),'wrong'),false);
 });
-test('only approved three public threads under exact House',async()=>{
+test('only approved House and dedicated Soundtrack text channel; no legacy thread lookup',async()=>{
   assert.equal((await validateHouse(guild())).id,HOUSE_CHANNEL);
-  for(const change of [{parentId:'wrong'},{guildId:'wrong'},{type:ChannelType.PrivateThread},{id:'wrong'}]){
-    const g=guild(),fetch=g.channels.fetch;g.channels.fetch=async id=>id===HOUSE_THREADS[0].id?{...await fetch(id),...change}:fetch(id);
+  for(const change of [{guildId:'wrong'},{type:ChannelType.PublicThread},{id:'wrong'}]){
+    const g=guild(),fetch=g.channels.fetch;g.channels.fetch=async id=>id===HOUSE_SOUNDTRACK?{...await fetch(id),...change}:fetch(id);
     await assert.rejects(validateHouse(g));
   }
 });
@@ -41,7 +41,7 @@ test('panel native V2, exact links and no custom interaction or mentions',()=>{
   assert.equal(p.flags,MessageFlags.IsComponentsV2);
   const json=p.components[0].toJSON();assert.equal(json.accent_color,0xD4AF37);
   const buttons=json.components.filter(x=>x.type===1).flatMap(x=>x.components);
-  assert.deepEqual(buttons.map(x=>x.url),HOUSE_THREADS.map(t=>'https://discord.com/channels/'+CLUB_GUILD+'/'+t.id));
+  assert.deepEqual(buttons.map(x=>x.url),['https://discord.com/channels/'+CLUB_GUILD+'/'+HOUSE_SOUNDTRACK]);
   assert.ok(buttons.every(x=>x.style===5&&!x.custom_id));assert.deepEqual(p.allowedMentions,{parse:[]});
 });
 test('commands additive and attachment optional for idempotent recheck',()=>{
@@ -126,12 +126,12 @@ test('current artwork fingerprint and obsolete artwork rejected before download'
 test('missing artwork produces specific error',async()=>{
   await assert.rejects(downloadArtwork(null,()=>assert.fail('network called')),e=>houseDiagnostic(e,new Store()).code==='ARTWORK_MISSING');
 });
-test('thread fetch diagnostic names destination without exposing provider data',async()=>{
+test('Soundtrack fetch diagnostic redacts provider data',async()=>{
   const g=guild(),get=g.channels.fetch;
-  g.channels.fetch=async id=>{if(id===HOUSE_THREADS[1].id)throw Error('secret provider URL');return get(id);};
+  g.channels.fetch=async id=>{if(id===HOUSE_SOUNDTRACK)throw Error('secret provider URL');return get(id);};
   await assert.rejects(validateHouse(g),e=>{
     const r=houseDiagnostic(e,new Store());
-    return r.code==='THREAD_FETCH' && r.message.includes(HOUSE_THREADS[1].id) && !r.message.includes('secret');
+    return r.code==='SOUNDTRACK_FETCH' && r.message.includes('Soundtrack') && !r.message.includes('secret');
   });
 });
 test('diagnostics redact unexpected exceptions and preserve quarantine',()=>{
@@ -220,4 +220,56 @@ test('uncertain recovery preserves superseded record and quarantine across disk 
 test('recovery slash command requires message ID and artwork',()=>{
   const sub=commands.find(c=>c.name==='bouncer').options.find(o=>o.name==='house-recover');
   assert.deepEqual(sub.options.map(o=>[o.name,o.required]),[['message-id',true],['artwork',true]]);
+});
+
+function refreshFixture(){
+  const f=fixture(),prior={state:'installed',channelId:HOUSE_CHANNEL,messageId:MSG,artworkSha256:ARTWORK_SHA256};
+  f.store.set(HOUSE_KEY,prior);
+  f.channel.guild={members:{me:{id:BOT}}};f.channel.permissionsFor=()=>({has:()=>true});
+  const current=buildHouse(Buffer.from('fixture')).components[0].toJSON();
+  const legacy=[current.components[0],current.components[1]];
+  for(const section of HOUSE_THREADS){
+    legacy.push(new SeparatorBuilder().setDivider(true).toJSON(),new TextDisplayBuilder().setContent('## '+section.emoji+' '+section.title+'\n'+section.copy).toJSON(),new ActionRowBuilder().addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(section.label).setEmoji(section.emoji).setURL('https://discord.com/channels/'+CLUB_GUILD+'/'+section.id)).toJSON());
+  }
+  legacy.push(...current.components.slice(-2));
+  const art={id:'666666666666666666',name:'the-house-header.png',size:ARTWORK_SIZE,url:'https://cdn.discordapp.com/attachments/'+HOUSE_CHANNEL+'/666666666666666666/the-house-header.png'};
+  f.message.components=[{...current,components:legacy}];f.message.attachments=new Map([[art.id,art]]);f.message.pinned=true;
+  let edits=0;
+  f.message.edit=async payload=>{edits++;assert.deepEqual(Object.keys(payload).sort(),['allowedMentions','components']);assert.deepEqual(payload.allowedMentions,{parse:[]});f.message.components=payload.components;return f.message;};
+  f.message.delete=f.message.unpin=()=>assert.fail('message removed or unpinned');
+  f.args.revalidate=async()=>f.channel;
+  return {...f,prior,art,edits:()=>edits};
+}
+test('refresh edits exact recorded House once and retains original artwork, pin and record',async()=>{
+ const f=refreshFixture();const gallery=f.message.components[0].components[0];
+ assert.equal((await refreshHouse(f.args)).changed,true);
+ assert.equal((await refreshHouse(f.args)).changed,false);
+ assert.equal(f.edits(),1);assert.equal(f.sends(),0);assert.equal(f.message.pinned,true);
+ assert.equal(f.store.get(HOUSE_KEY),f.prior);assert.equal(f.message.attachments.get(f.art.id),f.art);
+ assert.deepEqual(f.message.components[0].components[0],gallery);
+ const body=JSON.stringify(f.message.components);
+ for(const thread of HOUSE_THREADS)assert.ok(!body.includes(thread.id));
+ assert.ok(body.includes(HOUSE_SOUNDTRACK));assert.ok(body.includes('THE CAST'));assert.ok(body.includes('THE CHRONICLES'));
+});
+test('refresh rejects foreign ownership, bad records, artwork and unknown layout without editing',async()=>{
+ for(const mutate of [
+  f=>{f.message.author.id=OWNER;},f=>{f.message.webhookId=OWNER;},
+  f=>{f.store.set(HOUSE_KEY,{...f.prior,state:'pending'});},
+  f=>{f.art.size=1;},f=>{f.message.components[0].components[1].content='different';},
+  f=>{f.channel.permissionsFor=()=>({has:()=>false});},
+  f=>{f.args.revalidate=async()=>({...f.channel,id:OWNER});},
+  f=>{f.args.revalidate=async()=>{throw Error('Soundtrack unavailable');};}
+ ]){
+  const f=refreshFixture();mutate(f);await assert.rejects(refreshHouse(f.args));assert.equal(f.edits(),0);assert.equal(f.sends(),0);
+ }
+});
+test('ambiguous edit is retried by rechecking exact same message rather than sending a duplicate',async()=>{
+ const f=refreshFixture();const edit=f.message.edit;
+ f.message.edit=async p=>{await edit(p);throw Error('connection dropped');};
+ await assert.rejects(refreshHouse(f.args),/not confirmed/);
+ assert.equal((await refreshHouse(f.args)).changed,false);assert.equal(f.edits(),1);assert.equal(f.sends(),0);
+});
+test('refresh command is administrator-only and no artwork is required',()=>{
+ const group=commands.find(c=>c.name==='soundtrack');assert.equal(group.default_member_permissions,String(PermissionFlagsBits.Administrator));
+ assert.equal(group.options.find(x=>x.name==='house-refresh').options?.length??0,0);
 });

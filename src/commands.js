@@ -157,7 +157,8 @@ const soundtrack = new SlashCommandBuilder()
   .addSubcommand(s=>s.setName('status').setDescription('Verify Soundtrack channel and recorded panel'))
   .addSubcommand(s=>s.setName('recover').setDescription('Recover a confirmed missing Soundtrack panel')
     .addStringOption(o=>o.setName('message-id').setDescription('Exact recorded missing message ID').setRequired(true))
-    .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved PNG').setRequired(true)));
+    .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved PNG').setRequired(true)))
+  .addSubcommand(s=>s.setName('house-refresh').setDescription('Refresh the existing House panel without replacing its artwork'));
 
 const backroom = new SlashCommandBuilder()
  .setName('backroom').setDescription('Owner-only Backroom panel management').setDefaultMemberPermissions(P.Administrator)

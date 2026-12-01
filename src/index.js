@@ -8,7 +8,7 @@ import { authorizedPenthouse, validatePenthouse, publishPenthouse, penthouseStat
 import { authorizedLounge, validateLounge, publishLounge, loungeStatus, loungeDiagnostic } from './lounge.js';
 import { authorizedCollection, validateCollection, publishCollection, collectionStatus, collectionDiagnostic } from './collection.js';
 import { authorizedNightshift, validateNightshift, publishNightshift, nightshiftStatus, nightshiftDiagnostic } from './nightshift.js';
-import { authorizedHouse, validateHouse, publishHouse, houseStatus, houseDiagnostic } from './house-management.js';
+import { authorizedHouse, validateHouse, publishHouse, houseStatus, houseDiagnostic, refreshHouse } from './house-management.js';
 import {
   MARQUEE_CHANNEL,
   publishMarquee,
@@ -646,7 +646,7 @@ async function cmdBouncer(i) {
       const record = houseStatus(store);
       try {
         await validateHouse(i.guild);
-        return i.editReply({ content: record + '\nHouse channel and all three public thread identities verified.', allowedMentions: { parse: [] } });
+        return i.editReply({ content: record + '\nHouse and dedicated Soundtrack channel identities verified.', allowedMentions: { parse: [] } });
       } catch (error) {
         const result = houseDiagnostic(error, store);
         return i.editReply({ content: record + '\n' + result.code + ': ' + result.message, allowedMentions: { parse: [] } });
@@ -1394,6 +1394,20 @@ async function cmdPenthouse(i) {
 
 async function cmdSoundtrack(i) {
   const sub = i.options.getSubcommand();
+  if(sub==='house-refresh'){
+    if(!authorizedHouse(i,cfg.guildId))return reply(i,'Only the server owner may refresh The House from the official staff channel.');
+    await i.deferReply({flags:EPH});
+    return panelLock.run(async()=>{
+      try{
+        const channel=await validateHouse(i.guild);
+        const result=await refreshHouse({channel,store,botId:client.user.id});
+        return i.editReply({content:(result.changed?'House refreshed: ':'House already refreshed: ')+result.message.url,allowedMentions:{parse:[]}});
+      }catch(error){
+        const d=houseDiagnostic(error,store);
+        return i.editReply({content:d.code+': '+d.message,allowedMentions:{parse:[]}});
+      }
+    },()=>i.editReply({content:'Another panel operation is in progress.'}));
+  }
   if (['install', 'status', 'recover'].includes(sub)) {
     if (!authorizedSoundtrack(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Soundtrack from the official staff channel.');
     await i.deferReply({ flags: EPH });

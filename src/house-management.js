@@ -11,6 +11,8 @@ export const HOUSE_STAFF = '1554585391649128580';
 export const HOUSE_KEY = 'managedHousePanelV1';
 export const ARTWORK_SHA256 = 'cdc5ef10b2ffb6bd97e3ee9f1646b2f686b6c1f2cf69dc93a64e472c6390146e';
 export const ARTWORK_SIZE = 2249737;
+export const HOUSE_SOUNDTRACK = '1577440877792600074';
+// Historical layout signature only. Never fetch or publish links to these threads.
 export const HOUSE_THREADS = Object.freeze([
   Object.freeze({ id: '1577325842017558579', label: 'Meet the Cast', emoji: '🎭', title: 'THE CAST', copy: "Meet the personalities who bring Terry's world to life." }),
   Object.freeze({ id: '1577325888322928711', label: 'Explore the Soundtrack', emoji: '🎷', title: 'THE SOUNDTRACK', copy: 'Original music. Late nights. The sound of the city.' }),
@@ -41,15 +43,12 @@ export async function validateHouse(guild) {
   catch { throw new HouseFailure('HOUSE_FETCH', 'Bouncer cannot fetch The House channel. Check View Channel permission.'); }
   if (channel?.id !== HOUSE_CHANNEL || channel.guildId !== CLUB_GUILD ||
       channel.type !== ChannelType.GuildText) throw new HouseFailure('HOUSE_IDENTITY', 'The House is not the approved guild text channel.');
-  for (const t of HOUSE_THREADS) {
-    let thread;
-    try { thread = await guild.channels.fetch(t.id, { force: true }); }
-    catch { throw new HouseFailure('THREAD_FETCH', 'Cannot fetch ' + t.title + ' (' + t.id + '). Check thread access.'); }
-    if (thread?.id !== t.id || thread.guildId !== CLUB_GUILD ||
-        thread.parentId !== HOUSE_CHANNEL || thread.type !== ChannelType.PublicThread) {
-      throw new HouseFailure('THREAD_IDENTITY', t.title + ' (' + t.id + ') is not the approved public thread under The House.');
-    }
-  }
+  let soundtrack;
+  try { soundtrack = await guild.channels.fetch(HOUSE_SOUNDTRACK, { force: true }); }
+  catch { throw new HouseFailure('SOUNDTRACK_FETCH', 'Cannot fetch the approved Soundtrack channel. Check channel access.'); }
+  if (soundtrack?.id !== HOUSE_SOUNDTRACK || soundtrack.guildId !== CLUB_GUILD ||
+      soundtrack.type !== ChannelType.GuildText)
+    throw new HouseFailure('SOUNDTRACK_IDENTITY', 'The Soundtrack is not the approved guild text channel.');
   return channel;
 }
 
@@ -91,25 +90,103 @@ export async function downloadArtwork(attachment, request = fetch) {
   return bytes;
 }
 
-export function buildHouse(bytes) {
+const houseIntro = '# Every House Has a Story.\nBehind the velvet rope lives a world of personalities, music and unforgettable nights.';
+const houseFooter = '*Original characters. Original culture.*\n— The Trustline Club';
+const houseSections = Object.freeze([
+  { emoji:'🎭', title:'THE CAST', copy:"Meet the personalities who bring Terry's world to life. Official character profiles, artwork and introductions are published here in The House." },
+  { emoji:'📖', title:'THE CHRONICLES', copy:"Comics, episodes and stories from the streets of Terry's world. Discover official lore and upcoming chapters right here in The House." },
+  { emoji:'🎷', title:'THE SOUNDTRACK', copy:'Original music. Late nights. The sound of the city. Visit our dedicated Soundtrack channel for the official records and listening links.', id:HOUSE_SOUNDTRACK, label:'Explore the Soundtrack' }
+]);
+function houseContainer(gallery, sections = houseSections) {
   const text = content => new TextDisplayBuilder().setContent(content);
   const separator = () => new SeparatorBuilder().setDivider(true);
   const container = new ContainerBuilder().setAccentColor(0xD4AF37)
-    .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(
-      new MediaGalleryItemBuilder().setURL('attachment://the-house-header.png')
-        .setDescription('The Trustline Club — The House')))
-    .addTextDisplayComponents(text('# Every House Has a Story.\nBehind the velvet rope lives a world of personalities, music and unforgettable nights.'));
-  for (const t of HOUSE_THREADS) {
+    .addMediaGalleryComponents(gallery).addTextDisplayComponents(text(houseIntro));
+  for (const t of sections) {
     container.addSeparatorComponents(separator())
-      .addTextDisplayComponents(text('## ' + t.emoji + ' ' + t.title + '\n' + t.copy))
-      .addActionRowComponents(new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(t.label)
-          .setEmoji(t.emoji).setURL('https://discord.com/channels/' + CLUB_GUILD + '/' + t.id)));
+      .addTextDisplayComponents(text('## ' + t.emoji + ' ' + t.title + '\n' + t.copy));
+    if(t.id) container.addActionRowComponents(new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(t.label)
+        .setEmoji(t.emoji).setURL('https://discord.com/channels/' + CLUB_GUILD + '/' + t.id)));
   }
-  container.addSeparatorComponents(separator())
-    .addTextDisplayComponents(text('*Original characters. Original culture.*\n— The Trustline Club'));
-  return { flags: MessageFlags.IsComponentsV2, components: [container],
-    files: [{ attachment: bytes, name: 'the-house-header.png' }], allowedMentions: { parse: [] } };
+  return container.addSeparatorComponents(separator()).addTextDisplayComponents(text(houseFooter));
+}
+function houseGallery(){
+  return new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder()
+    .setURL('attachment://the-house-header.png').setDescription('The Trustline Club — The House'));
+}
+export function buildHouse(bytes) {
+  return { flags:MessageFlags.IsComponentsV2, components:[houseContainer(houseGallery())],
+    files:[{attachment:bytes,name:'the-house-header.png'}], allowedMentions:{parse:[]} };
+}
+// Compare only the intended editorial layout, ignoring Discord-assigned component IDs.
+// Reject unknown component kinds, extra controls or edited text instead of overwriting them.
+function bodySignature(children){
+  return JSON.stringify(children.map(c=>{
+    if(c.type===10) return [10,c.content];
+    if(c.type===14) return [14,c.divider??true,c.spacing??1];
+    if(c.type===1&&Array.isArray(c.components)) return [1,c.components.map(b=>[
+      b.type,b.style,b.label,b.url,b.emoji?.name??null,b.emoji?.id??null,Boolean(b.disabled),b.custom_id??null])];
+    return ['unexpected',c.type];
+  }));
+}
+const asJson = c => typeof c?.toJSON==='function'?c.toJSON():c;
+function existingHouseLayout(message) {
+  const fail=()=>{throw new HouseFailure('PANEL_LAYOUT','Recorded House panel does not match the approved legacy or updated layout. Nothing edited.');};
+  if(!Array.isArray(message.components)||message.components.length!==1)fail();
+  const container=asJson(message.components[0]);
+  if(container?.type!==17||container.accent_color!==0xD4AF37||container.spoiler||
+     !Array.isArray(container.components))fail();
+  const [gallery,...body]=container.components;
+  if(gallery?.type!==12||gallery.items?.length!==1||
+     gallery.items[0].description!=='The Trustline Club — The House')fail();
+  const attachments=message.attachments;
+  if(typeof attachments?.values!=='function'||attachments.size!==1)fail();
+  const [art]=[...attachments.values()];
+  if(!/^\d{17,20}$/.test(art?.id)||art.name!=='the-house-header.png'||art.size!==ARTWORK_SIZE)fail();
+  // Discord resolves attachment:// to a CDN URL after publication.
+  const media=gallery.items[0].media?.url;
+  if(typeof media!=='string'||!(media==='attachment://the-house-header.png'||media===art.url||
+    (media.startsWith('https://cdn.discordapp.com/attachments/'+HOUSE_CHANNEL+'/'+art.id+'/')&&
+      new URL(media).pathname.endsWith('/the-house-header.png'))))fail();
+  const signature=bodySignature(body);
+  const current=houseContainer(houseGallery()).toJSON();
+  const legacy=houseContainer(houseGallery(),HOUSE_THREADS).toJSON();
+  if(signature===bodySignature(current.components.slice(1)))return {state:'current',attachmentId:art.id};
+  if(signature!==bodySignature(legacy.components.slice(1)))fail();
+  // Keep the already-published media gallery, no new files or attachments.
+  return {state:'legacy',attachmentId:art.id,components:[{...container,components:[gallery,...current.components.slice(1)]}]};
+}
+export async function refreshHouse({channel,store,botId,revalidate=()=>validateHouse(channel.guild)}){
+  const checkDestination=c=>{
+    if(c?.id!==HOUSE_CHANNEL||c.guildId!==CLUB_GUILD||c.type!==ChannelType.GuildText)
+      throw new HouseFailure('HOUSE_IDENTITY','Incorrect House destination.');
+    const me=c.guild?.members?.me;
+    if(me?.id!==botId||!c.permissionsFor(me)?.has([PermissionFlagsBits.ViewChannel,PermissionFlagsBits.ReadMessageHistory,PermissionFlagsBits.SendMessages]))
+      throw new HouseFailure('HOUSE_PERMISSION','Bouncer lacks required House permissions. Nothing edited.');
+  };
+  checkDestination(channel);
+  const prior=store.get(HOUSE_KEY);
+  if(prior?.state!=='installed'||prior.channelId!==HOUSE_CHANNEL||!/^\d{17,20}$/.test(prior.messageId))
+    throw new HouseFailure('RECORD','No valid installed House record. Nothing edited.');
+  const original=await fetchRecordedPanel(channel,prior);
+  checkOwned(original,channel,botId,prior.messageId);
+  const initial=existingHouseLayout(original);
+  channel=await revalidate();checkDestination(channel);
+  if(store.get(HOUSE_KEY)!==prior)throw new HouseFailure('RECORD','Installation record changed. Nothing edited.');
+  const message=await fetchRecordedPanel(channel,prior);
+  checkOwned(message,channel,botId,prior.messageId);
+  const layout=existingHouseLayout(message);
+  if(layout.attachmentId!==initial.attachmentId)throw new HouseFailure('PANEL_LAYOUT','House artwork changed. Nothing edited.');
+  if(layout.state==='current')return {message,changed:false};
+  let edited;
+  try{edited=await message.edit({components:layout.components,allowedMentions:{parse:[]}});}
+  catch{throw new HouseFailure('PANEL_EDIT','House edit not confirmed. Run refresh again to verify the same recorded message.');}
+  checkOwned(edited,channel,botId,prior.messageId);
+  const verified=existingHouseLayout(edited);
+  if(verified.state!=='current'||verified.attachmentId!==layout.attachmentId)
+    throw new HouseFailure('PANEL_EDIT','Updated House layout or retained artwork not confirmed. Manual review required.');
+  return {message:edited,changed:true};
 }
 
 function checkOwned(message, channel, botId, expectedId) {
