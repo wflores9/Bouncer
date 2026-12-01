@@ -114,7 +114,7 @@ test('Backroom commands preserve all existing Bouncer and Penthouse commands',()
  assert.deepEqual(commands.find(c=>c.name==='penthouse').options.map(o=>o.name),['install','status','recover']);
  const group=commands.find(c=>c.name==='backroom');
  assert.equal(group.default_member_permissions,String(PermissionFlagsBits.Administrator));
- assert.deepEqual(group.options.map(o=>o.name),['ledger','ledger-status','ledger-recover','terrycheck','terrycheck-status','terrycheck-recover','builders','builders-status','builders-recover','reports','reports-status','reports-recover','reports-link']);
+ assert.deepEqual(group.options.map(o=>o.name),['ledger','ledger-status','ledger-recover','terrycheck','terrycheck-status','terrycheck-recover','builders','builders-status','builders-recover','reports','reports-status','reports-recover','reports-link','help','help-status','help-recover']);
  assert.deepEqual(group.options[9].options.map(o=>o.name),['artwork']);
  assert.deepEqual(group.options[11].options.map(o=>[o.name,o.required]),[['message-id',true],['artwork',true]]);
 });
@@ -206,7 +206,7 @@ function linkFixture(){
  return {...f,prior,ticket,edits:()=>edits};
 }
 test('link command is appended with no arguments',()=>{
- const c=commands.find(c=>c.name==='backroom').options.at(-1);assert.equal(c.name,'reports-link');assert.equal(c.options?.length??0,0);
+ const c=commands.find(c=>c.name==='backroom').options.find(o=>o.name==='reports-link');assert.equal(c.name,'reports-link');assert.equal(c.options?.length??0,0);
 });
 test('link inserts only one native jump button in private reporting; preserves gallery and all original components',()=>{
  const f=linkFixture(),before=f.message.components[0];

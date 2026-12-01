@@ -174,6 +174,12 @@ const backroom = new SlashCommandBuilder()
  .addSubcommand(s=>s.setName('reports-recover').setDescription('Recover a confirmed missing Reports panel')
   .addStringOption(o=>o.setName('message-id').setDescription('Exact recorded missing message ID').setRequired(true))
   .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Reports PNG').setRequired(true)))
- .addSubcommand(s=>s.setName('reports-link').setDescription('Link existing Reports panel to original Ticket Tool control'));
+ .addSubcommand(s=>s.setName('reports-link').setDescription('Link existing Reports panel to original Ticket Tool control'))
+ .addSubcommand(s=>s.setName('help').setDescription('Install or verify approved Help panel')
+  .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Help PNG for first installation')))
+ .addSubcommand(s=>s.setName('help-status').setDescription('Verify Help channel and recorded panel'))
+ .addSubcommand(s=>s.setName('help-recover').setDescription('Recover a confirmed missing Help panel')
+  .addStringOption(o=>o.setName('message-id').setDescription('Exact recorded missing message ID').setRequired(true))
+  .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Help PNG').setRequired(true)));
 
 export const commands = [bouncer, warn, unwarn, cases, wallet, xrpl, holder, penthouse, backroom].map((c) => c.toJSON());

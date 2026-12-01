@@ -1,3 +1,4 @@
+import { authorizedHelp, validateHelp, publishHelp, helpStatus, helpDiagnostic } from './help.js';
 import { authorizedReports, validateReports, publishReports, reportsStatus, reportsDiagnostic, linkReports } from './reports.js';
 import { authorizedBuilders, validateBuilders, publishBuilders, buildersStatus, buildersDiagnostic } from './builders.js';
 import { authorizedTerryCheck, validateTerryCheck, publishTerryCheck, terrycheckStatus, terrycheckDiagnostic } from './terrycheck.js';
@@ -1487,6 +1488,30 @@ async function cmdBackroom(i) {
         const d = reportsDiagnostic(error, store);
         console.warn('Reports operation stopped:', d.code);
         const record = store.get('managedReportsPanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
+  if (['help','help-status','help-recover'].includes(sub)) {
+    if (!authorizedHelp(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Help from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateHelp(i.guild);
+        if (sub === 'help-status') {
+          const content = await helpStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishHelp({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'help-recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'Help installed: ' : 'Help already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = helpDiagnostic(error, store);
+        console.warn('Help operation stopped:', d.code);
+        const record = store.get('managedHelpPanelV1');
         const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
         return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
       }
