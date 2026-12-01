@@ -155,5 +155,11 @@ const backroom = new SlashCommandBuilder()
  .addSubcommand(s=>s.setName('ledger-status').setDescription('Verify Ledger channel and recorded panel'))
  .addSubcommand(s=>s.setName('ledger-recover').setDescription('Recover a confirmed missing Ledger panel')
   .addStringOption(o=>o.setName('message-id').setDescription('Exact recorded missing message ID').setRequired(true))
-  .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Ledger PNG').setRequired(true)));
+  .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Ledger PNG').setRequired(true)))
+ .addSubcommand(s=>s.setName('terrycheck').setDescription('Install or verify approved Terry Check panel')
+  .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Terry Check PNG for first installation')))
+ .addSubcommand(s=>s.setName('terrycheck-status').setDescription('Verify Terry Check channel and recorded panel'))
+ .addSubcommand(s=>s.setName('terrycheck-recover').setDescription('Recover a confirmed missing Terry Check panel')
+  .addStringOption(o=>o.setName('message-id').setDescription('Exact recorded missing message ID').setRequired(true))
+  .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Terry Check PNG').setRequired(true)));
 export const commands = [bouncer, warn, unwarn, cases, wallet, xrpl, holder, penthouse, backroom].map((c) => c.toJSON());

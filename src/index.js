@@ -1,3 +1,4 @@
+import { authorizedTerryCheck, validateTerryCheck, publishTerryCheck, terrycheckStatus, terrycheckDiagnostic } from './terrycheck.js';
 import { authorizedLedger, validateLedger, publishLedger, ledgerStatus, ledgerDiagnostic } from './ledger.js';
 import { authorizedPenthouse, validatePenthouse, publishPenthouse, penthouseStatus, penthouseDiagnostic } from './penthouse.js';
 import { authorizedLounge, validateLounge, publishLounge, loungeStatus, loungeDiagnostic } from './lounge.js';
@@ -1413,8 +1414,32 @@ async function cmdBackroom(i) {
       }
     }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
   }
+  if (['terrycheck','terrycheck-status','terrycheck-recover'].includes(sub)) {
+    if (!authorizedTerryCheck(i, cfg.guildId)) return reply(i, 'Only the server owner may manage TerryCheck from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateTerryCheck(i.guild);
+        if (sub === 'terrycheck-status') {
+          const content = await terrycheckStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishTerryCheck({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'terrycheck-recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'TerryCheck installed: ' : 'TerryCheck already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = terrycheckDiagnostic(error, store);
+        console.warn('TerryCheck operation stopped:', d.code);
+        const record = store.get('managedTerryCheckPanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
 
-  return reply(i, 'Unsupported Ledger operation.');
+  return reply(i, 'Unsupported Backroom operation.');
 }
 
 const HANDLERS = { backroom: cmdBackroom, penthouse: cmdPenthouse, bouncer: cmdBouncer, warn: cmdWarn, unwarn: cmdUnwarn, cases: cmdCases, wallet: cmdWallet, xrpl: cmdXrpl, holder: cmdHolder };

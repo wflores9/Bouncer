@@ -1,0 +1,5 @@
+# Terry Check management
+Approved channel 1554584656261681294; exact guild and normalized terrycheck text channel. Owner only in staff. Shared panel lock and separate managedTerryCheckPanelV1 record. Append-only first installation after bounded history scan, strict recovery; no role or permission changes, no existing conversation edits/deletions. Approved artwork 2369880 bytes, SHA-256 fc13405f244c94256c0ac4bfc1226e11db270bde1322ec75d2c81eb7efba1693.
+Commands /backroom terrycheck-status, /backroom terrycheck artwork:<original PNG>, /backroom terrycheck-recover message-id:<exact missing recorded message ID> artwork:<original PNG>. Ledger and other panels unchanged.
+All four destinations and anchors verified against website source (app/check/page.tsx and app/methodology/page.tsx); live accessibility not yet established. No safety certification, investment advice, signing or custody. Existing website methodology limitations apply.
+Expected total 255 tests (27 additional). Execution and exact log evidence pending.
