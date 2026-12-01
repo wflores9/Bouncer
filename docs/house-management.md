@@ -1,0 +1,6 @@
+# House management acceptance
+Server owner only, official #staff. No gate, role, wallet, moderation, Press Room, or Concierge mutations.
+First install: /bouncer house artwork:<original approved PNG>. The 2,751,648-byte image is pinned by SHA-256 df42e445355cf11044d4c085d12b04abe9a8176b178d0b38b32c9632ba1275c5.
+The connector cannot transfer the original binary directly to GitHub; upload the original as a file, not a screenshot or recompressed photo. The bot verifies the Discord CDN origin, bounded response and hash.
+Run /bouncer house-status for the persistent record. Repeating /bouncer house with no attachment checks the owned message and retries pinning only. A pending record prohibits automatic resend; manual review of Discord and persistent store required before any recovery. Do not delete pending state blindly.
+Pre-production gates: full npm test, existing production commit/volume/single instance check, approved deployment. Live: owner installs once; verify rendered header and all three links using member account; rerun without attachment and verify same message ID; verify non-owner or wrong-channel denial; verify existing wallet gate and moderation remain operational. Pin failure is explicit, not a reason to widen global permissions.

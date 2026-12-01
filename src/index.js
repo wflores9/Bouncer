@@ -1,3 +1,4 @@
+import { authorizedHouse, validateHouse, publishHouse, houseStatus } from './house-management.js';
 import {
   MARQUEE_CHANNEL,
   publishMarquee,
@@ -550,6 +551,27 @@ async function changeEntrance(i, rollback = false) {
 
 async function cmdBouncer(i) {
   const sub = i.options.getSubcommand();
+
+  if (sub === 'house' || sub === 'house-status') {
+    if (!authorizedHouse(i, cfg.guildId)) {
+      return reply(i, 'Only the server owner may manage The House from the official staff channel.');
+    }
+    if (sub === 'house-status') return reply(i, houseStatus(store));
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateHouse(i.guild);
+        const result = await publishHouse({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork') });
+        return i.editReply({ content: (result.created ? 'The House installed: ' : 'The House already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed; rerun the command or check channel permissions.'),
+          allowedMentions: { parse: [] } });
+      } catch {
+        // Never log signed Discord attachment URLs or retry ambiguous sends.
+        return i.editReply({ content: 'House operation stopped. Check /bouncer house-status. For first installation attach the original approved PNG; verify channel and thread access. No blind resend.' });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
 
   if (sub === 'marquee') {
     if (i.guildId !== CLUB_GUILD ||
