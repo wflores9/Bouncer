@@ -55,10 +55,14 @@ export function configuredDestination(id=SOUNDTRACK_CHANNEL){
   return id;
 }
 function checkChannel(channel,id){
-  if(channel?.id!==id||channel.guildId!==CLUB_GUILD||channel.type!==ChannelType.GuildText||
-      channel.name?.normalize('NFKC').replace(/[^a-zA-Z]/g,'').toLowerCase()!=='thesoundtrack')
-    stop('DESTINATION_IDENTITY','The configured destination is not the official Soundtrack text channel.');
-
+  // Snowflakes are immutable; decorative names and Discord name formatting are not.
+  // Keep every identity failure under the existing diagnostic code for compatibility.
+  if(id!==SOUNDTRACK_CHANNEL||channel?.id!==id)
+    stop('DESTINATION_IDENTITY','Soundtrack channel ID mismatch. Expected '+SOUNDTRACK_CHANNEL+'.');
+  if(channel.guildId!==CLUB_GUILD)
+    stop('DESTINATION_IDENTITY','Soundtrack server ID mismatch.');
+  if(channel.type!==ChannelType.GuildText)
+    stop('DESTINATION_IDENTITY','Soundtrack must be a regular text channel (type 0); received type '+(Number.isInteger(channel.type)?channel.type:'unknown')+'.');
 }
 export async function validateSoundtrack(guild,channelId=SOUNDTRACK_CHANNEL){
   const id=configuredDestination(channelId);

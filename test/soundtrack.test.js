@@ -37,12 +37,25 @@ test('Soundtrack owner-only exact guild and staff authorization',()=>{
  for(const change of [{channelId:ID},{user:{id:BOT}},{guildId:'wrong'},{memberPermissions:{has:()=>false}}])assert.equal(authorizedSoundtrack({...i,...change},CLUB_GUILD),false);
 });
 test('unconfigured and protected destinations fail closed',()=>{for(const id of ['', 'bad',HOUSE_CHANNEL,HOUSE_STAFF,'1577205569993973843','1577205863754637472','1554566359025717322','1554566359025717323','1569449761369624768','1554585012635045908','1554584656261681294','1554584877037260902','1554585341070020668','1554585285667594320','111111111111111111'])assert.throws(()=>configuredDestination(id));assert.equal(configuredDestination(ID),ID);});
-test('channel identity validates exact guild ID type and name',async()=>{
+test('channel identity validates immutable channel ID, guild and type',async()=>{
  const f=fixture();const guild={id:CLUB_GUILD,channels:{fetch:async()=>f.channel}};
  assert.equal(await validateSoundtrack(guild,ID),f.channel);
- for(const change of [{id:OLD},{guildId:'wrong'},{name:'welcome'},{type:ChannelType.PublicThread}]){
-   await assert.rejects(validateSoundtrack({...guild,channels:{fetch:async()=>({...f.channel,...change})}},ID));
+ for(const [change,diagnostic] of [[{id:OLD},/channel ID mismatch/],[{guildId:'wrong'},/server ID mismatch/],[{type:ChannelType.PublicThread},/regular text channel/],[{type:ChannelType.GuildAnnouncement},/regular text channel/]]){
+   await assert.rejects(validateSoundtrack({...guild,channels:{fetch:async()=>({...f.channel,...change})}},ID),e=>soundtrackDiagnostic(e,f.store).code==='DESTINATION_IDENTITY'&&diagnostic.test(e.message));
  }
+});
+test('exact approved ID tolerates Discord decoration, spacing, case and channel renames',async()=>{
+ const f=fixture();
+ for(const name of ['🎷・𝗧𝗛𝗘 𝗦𝗢𝗨𝗡𝗗𝗧𝗥𝗔𝗖𝗞','🎷・𝗦𝗢𝗨𝗡𝗗𝗧𝗥𝗔𝗖𝗞','the-soundtrack','soundtrack','The Soundtrack','renamed-room']){
+   const channel={...f.channel,name};
+   assert.equal(await validateSoundtrack({id:CLUB_GUILD,channels:{fetch:async()=>channel}},ID),channel);
+   await assert.rejects(validateSoundtrack({id:CLUB_GUILD,channels:{fetch:async()=>({...channel,id:OLD})}},ID),/channel ID mismatch/);
+ }
+});
+test('destination type mismatch prevents send and record creation',async()=>{
+ const f=fixture(); f.args.revalidate=async()=>({...f.channel,type:ChannelType.GuildAnnouncement});
+ await assert.rejects(publishSoundtrack(f.args),/regular text channel/);
+ assert.equal(f.sends(),0);assert.equal(f.store.get(SOUNDTRACK_KEY),undefined);
 });
 test('approved soundtrack panel serializes two exact music links and native components without mentions',()=>{
  const p=buildSoundtrack(Buffer.from('fixture')),json=p.components[0].toJSON();
