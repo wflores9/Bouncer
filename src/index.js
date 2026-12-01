@@ -1,3 +1,4 @@
+import { authorizedNightshift, validateNightshift, publishNightshift, nightshiftStatus, nightshiftDiagnostic } from './nightshift.js';
 import { authorizedHouse, validateHouse, publishHouse, houseStatus, houseDiagnostic } from './house-management.js';
 import {
   MARQUEE_CHANNEL,
@@ -551,6 +552,31 @@ async function changeEntrance(i, rollback = false) {
 
 async function cmdBouncer(i) {
   const sub = i.options.getSubcommand();
+
+  if (['nightshift', 'nightshift-status', 'nightshift-recover'].includes(sub)) {
+    if (!authorizedNightshift(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Nightshift from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateNightshift(i.guild);
+        if (sub === 'nightshift-status') {
+          const content = await nightshiftStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishNightshift({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'nightshift-recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'Nightshift installed: ' : 'Nightshift already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = nightshiftDiagnostic(error, store);
+        console.warn('Nightshift operation stopped:', d.code);
+        const record = store.get('managedNightshiftPanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
 
   if (['house', 'house-status', 'house-recover'].includes(sub)) {
     if (!authorizedHouse(i, cfg.guildId)) {
