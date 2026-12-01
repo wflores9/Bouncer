@@ -12,7 +12,7 @@ import {Store} from '../src/store.js';
 import {commands} from '../src/commands.js';
 import {LOUNGE_KEY,LOUNGE_CHANNEL,VELVET_CHANNEL,ARTWORK_SIZE,ARTWORK_SHA256,DESTINATIONS,authorizedLounge,
  configuredDestination,validateLounge,approvedLoungeArtwork,downloadLoungeArtwork,
- buildLounge,publishLounge,loungeStatus,loungeDiagnostic} from '../src/lounge.js';
+ buildLounge,publishLounge,loungeStatus,loungeDiagnostic,verifyFirstInstallHistory} from '../src/lounge.js';
 const ID=LOUNGE_CHANNEL,BOT='222222222222222222',OWNER='333333333333333333',MSG='444444444444444444',NONCE='555555555555555555',OLD='666666666666666666';
 const missing=()=>Object.assign(Error('missing'),{status:404,code:10008});
 function fixture(store=new Store()){
@@ -59,8 +59,8 @@ test('installation persists intent and does not overwrite House; repeat never se
 });
 test('history or permissions failure prevents first installation',async()=>{
  const f=fixture();f.channel.permissionsFor=()=>({has:()=>false});await assert.rejects(publishLounge(f.args),/permissions/);
- f.channel.permissionsFor=()=>({has:()=>true});f.channel.messages.fetch=async()=>new Map([['existing',f.message]]);
- await assert.rejects(publishLounge(f.args),/not empty/);assert.equal(f.sends(),0);assert.equal(f.store.get(LOUNGE_KEY),undefined);
+ f.channel.permissionsFor=()=>({has:()=>true});f.channel.messages.fetch=async()=>new Map([[MSG,{...f.message,components:[{}],attachments:new Map()}]]);
+ await assert.rejects(publishLounge(f.args),/Possible existing Bouncer panel/);assert.equal(f.sends(),0);assert.equal(f.store.get(LOUNGE_KEY),undefined);
 });
 test('storage failure before send leaves no panel',async()=>{
  const f=fixture();f.store.set=()=>{throw Error('disk');};await assert.rejects(publishLounge(f.args),/persist/);assert.equal(f.sends(),0);
@@ -128,4 +128,52 @@ test('Lounge uses only approved navigation destinations and no interactive role 
  const p=buildLounge(Buffer.from('fixture')).components[0].toJSON();
  assert.match(JSON.stringify(p),/Good Company. Better Nights./);
  assert.match(JSON.stringify(p),/THE REGULARS/);
+});
+
+function historyMessage(id,author=OWNER,components=[],attachments=new Map()){
+ return {id,channelId:ID,author:{id:author},components,attachments};
+}
+test('occupied Lounge first install appends only, preserves member messages and never sends twice',async()=>{
+ const f=fixture(),existing=historyMessage(OLD);let scans=0;
+ existing.delete=()=>assert.fail('member message deleted');existing.edit=()=>assert.fail('member message edited');
+ f.channel.messages.fetch=async o=>{if(o.message)return f.message;if(o.before)return new Map();scans++;return new Map([[OLD,existing]]);};
+ assert.equal((await publishLounge(f.args)).created,true);
+ assert.equal(scans,2);assert.equal((await publishLounge(f.args)).created,false);assert.equal(f.sends(),1);
+ assert.equal(f.store.get(HOUSE_KEY),f.house);assert.equal(f.store.get(NIGHTSHIFT_KEY),f.nightshift);assert.equal(f.store.get(COLLECTION_KEY),f.collection);
+});
+test('history pagination detects an older possible Bouncer panel even after a short first page',async()=>{
+ const f=fixture();
+ f.channel.messages.fetch=async o=>o.before?new Map([[MSG,historyMessage(MSG,BOT,[{}])]]):new Map([[OLD,historyMessage(OLD)]]);
+ await assert.rejects(publishLounge(f.args),e=>loungeDiagnostic(e,f.store).code==='EXISTING_PANEL');
+ assert.equal(f.sends(),0);assert.equal(f.store.get(LOUNGE_KEY),undefined);
+});
+test('history detects old Bouncer artwork even without components',async()=>{
+ const f=fixture();
+ f.channel.messages.fetch=async()=>new Map([[OLD,historyMessage(OLD,BOT,[],new Map([['a',{name:'lounge-header.png'}]]))]]);
+ await assert.rejects(publishLounge(f.args),/Possible existing Bouncer panel/);assert.equal(f.sends(),0);
+});
+test('first installation refuses history fetch errors, malformed results and nonprogressing pagination',async()=>{
+ const f=fixture();
+ for(const fetch of [async()=>{throw Error('timeout');},async()=>null,async()=>new Map([[OLD,{...historyMessage(OLD),channelId:MSG}]]),async()=>new Map([[OLD,historyMessage(OLD)]])]){
+  f.channel.messages.fetch=fetch;
+  await assert.rejects(publishLounge(f.args),e=>loungeDiagnostic(e,f.store).code==='HISTORY');
+ }
+ assert.equal(f.sends(),0);assert.equal(f.store.get(LOUNGE_KEY),undefined);
+});
+test('first installation rechecks for previous panels after artwork download',async()=>{
+ const f=fixture();
+ f.args.load=async()=>{f.channel.messages.fetch=async()=>new Map([[OLD,historyMessage(OLD,BOT,[{}])]]);return Buffer.from('fixture');};
+ await assert.rejects(publishLounge(f.args),/Possible existing Bouncer panel/);
+ assert.equal(f.sends(),0);assert.equal(f.store.get(LOUNGE_KEY),undefined);
+});
+test('bounded history review fails closed at its page limit',async()=>{
+ const f=fixture();let pages=0;
+ f.channel.messages.fetch=async()=>{const id=String(BigInt(OLD)-BigInt(pages++));return new Map([[id,historyMessage(id)]]);};
+ await assert.rejects(verifyFirstInstallHistory(f.channel,BOT),e=>loungeDiagnostic(e,f.store).code==='HISTORY_LIMIT');
+ assert.equal(pages,21);assert.equal(f.sends(),0);
+});
+test('ordinary Bouncer messages without panel components or approved artwork do not block first install',async()=>{
+ const f=fixture();
+ f.channel.messages.fetch=async o=>o.before?new Map():new Map([[OLD,historyMessage(OLD,BOT)]]);
+ assert.equal((await publishLounge(f.args)).created,true);assert.equal(f.sends(),1);
 });

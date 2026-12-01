@@ -110,6 +110,41 @@ async function emptyHistory(channel){
   catch{stop('HISTORY','Cannot inspect Lounge history. Nothing sent.');}
   if(history?.size!==0)stop('HISTORY','Lounge is not empty. Review existing messages before installing.');
 }
+// First installation in an occupied social channel is append-only.
+ // A bounded, complete history scan refuses ambiguous existing Bouncer panels.
+ // No member content is logged, edited, deleted or persisted.
+export async function verifyFirstInstallHistory(channel,botId){
+  requireAccess(channel,botId,true);
+  let before;
+  for(let page=0;page<21;page++){
+    let history;
+    try{history=await channel.messages.fetch({limit:100,cache:false,...(before?{before}:{})});}
+    catch{stop('HISTORY','Cannot complete Lounge history review. Nothing sent.');}
+    if(!history||typeof history.values!=='function'||!Number.isInteger(history.size)||history.size<0||history.size>100)
+      stop('HISTORY','Invalid Lounge history response. Nothing sent.');
+    if(history.size===0)return;
+    if(page===20)stop('HISTORY_LIMIT','Lounge history exceeds automatic review limit. Manual review required. Nothing sent.');
+    let oldest=null,count=0;
+    const seen=new Set();
+    for(const message of history.values()){
+      count++;
+      if(!idOk(message?.id)||message.channelId!==channel.id||!idOk(message.author?.id)||seen.has(message.id)||
+          (before&&BigInt(message.id)>=BigInt(before)))
+        stop('HISTORY','Incomplete or inconsistent Lounge history. Nothing sent.');
+      seen.add(message.id);
+      if(message.author.id===botId){
+        if(!Array.isArray(message.components)||typeof message.attachments?.values!=='function')
+          stop('HISTORY','Cannot classify a prior Bouncer message. Manual review required.');
+        if(message.components.length>0||[...message.attachments.values()].some(a=>a.name==='lounge-header.png'))
+          stop('EXISTING_PANEL','Possible existing Bouncer panel. Manual review required; no replacement sent.');
+      }
+      if(oldest===null||BigInt(message.id)<BigInt(oldest))oldest=message.id;
+    }
+    if(count!==history.size||oldest===null)stop('HISTORY','Incomplete Lounge history. Nothing sent.');
+    before=oldest;
+  }
+  stop('HISTORY_LIMIT','Lounge history could not be fully reviewed. Nothing sent.');
+}
 async function verifyRecovery(channel,prior,id,recoveryId,botId){
   checkRecord(prior,id);
   if(!idOk(recoveryId)||prior.messageId!==recoveryId)stop('RECOVERY_ID','Recovery requires the exact recorded message ID.');
@@ -139,12 +174,12 @@ export async function publishLounge({channel,channelId,store,botId,actorId,nonce
   }else{
     requireAccess(channel,botId,true);
     if(!idOk(nonce)||!idOk(actorId))stop('IDENTITY','Invalid operation identity.');
-    if(recoveryId!==null)await verifyRecovery(channel,prior,id,recoveryId,botId);else await emptyHistory(channel);
+    if(recoveryId!==null)await verifyRecovery(channel,prior,id,recoveryId,botId);else await verifyFirstInstallHistory(channel,botId);
     const bytes=await load(attachment);const payload=buildLounge(bytes);
     // Serialize before recording intent so local component validation cannot quarantine an unsent panel.
     payload.components.forEach(c=>c.toJSON());
     if(store.get(LOUNGE_KEY)!==prior)stop('RECORD','Installation record changed.');
-    if(recoveryId!==null)await verifyRecovery(channel,prior,id,recoveryId,botId);else await emptyHistory(channel);
+    if(recoveryId!==null)await verifyRecovery(channel,prior,id,recoveryId,botId);else await verifyFirstInstallHistory(channel,botId);
     const pending={channelId:id,state:'pending',actorId,nonce,artworkSha256:ARTWORK_SHA256,startedAt:new Date().toISOString(),
       ...(recoveryId!==null?{supersededRecord:prior,recoveryReason:'discord_unknown_message'}:{})};
     try{store.set(LOUNGE_KEY,pending);}catch{stop('PERSIST_INTENT','Could not persist intent. Nothing sent.');}
