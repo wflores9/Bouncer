@@ -1,3 +1,4 @@
+import { authorizedSoundtrack, validateSoundtrack, publishSoundtrack, soundtrackStatus, soundtrackDiagnostic } from './soundtrack.js';
 import { authorizedHelp, validateHelp, publishHelp, helpStatus, helpDiagnostic } from './help.js';
 import { authorizedReports, validateReports, publishReports, reportsStatus, reportsDiagnostic, linkReports } from './reports.js';
 import { authorizedBuilders, validateBuilders, publishBuilders, buildersStatus, buildersDiagnostic } from './builders.js';
@@ -1391,6 +1392,36 @@ async function cmdPenthouse(i) {
   return reply(i, 'Unsupported Penthouse operation.');
 }
 
+async function cmdSoundtrack(i) {
+  const sub = i.options.getSubcommand();
+  if (['install', 'status', 'recover'].includes(sub)) {
+    if (!authorizedSoundtrack(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Soundtrack from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateSoundtrack(i.guild);
+        if (sub === 'status') {
+          const content = await soundtrackStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishSoundtrack({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'Soundtrack installed: ' : 'Soundtrack already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = soundtrackDiagnostic(error, store);
+        console.warn('Soundtrack operation stopped:', d.code);
+        const record = store.get('managedSoundtrackPanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
+
+  return reply(i, 'Unsupported Soundtrack operation.');
+}
+
 async function cmdBackroom(i) {
   const sub = i.options.getSubcommand();
   if (['ledger','ledger-status','ledger-recover'].includes(sub)) {
@@ -1521,7 +1552,7 @@ async function cmdBackroom(i) {
   return reply(i, 'Unsupported Backroom operation.');
 }
 
-const HANDLERS = { backroom: cmdBackroom, penthouse: cmdPenthouse, bouncer: cmdBouncer, warn: cmdWarn, unwarn: cmdUnwarn, cases: cmdCases, wallet: cmdWallet, xrpl: cmdXrpl, holder: cmdHolder };
+const HANDLERS = { soundtrack: cmdSoundtrack, backroom: cmdBackroom, penthouse: cmdPenthouse, bouncer: cmdBouncer, warn: cmdWarn, unwarn: cmdUnwarn, cases: cmdCases, wallet: cmdWallet, xrpl: cmdXrpl, holder: cmdHolder };
 
 client.on(Events.InteractionCreate, async (i) => {
   try {

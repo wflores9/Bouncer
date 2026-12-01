@@ -148,6 +148,17 @@ const penthouse = new SlashCommandBuilder()
     .addStringOption(o=>o.setName('message-id').setDescription('Exact recorded missing message ID').setRequired(true))
     .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved PNG').setRequired(true)));
 
+const soundtrack = new SlashCommandBuilder()
+  .setName('soundtrack')
+  .setDescription('Owner-only Soundtrack panel management')
+  .setDefaultMemberPermissions(P.Administrator)
+  .addSubcommand(s=>s.setName('install').setDescription('Install or verify the approved Soundtrack panel')
+    .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved PNG for first installation')))
+  .addSubcommand(s=>s.setName('status').setDescription('Verify Soundtrack channel and recorded panel'))
+  .addSubcommand(s=>s.setName('recover').setDescription('Recover a confirmed missing Soundtrack panel')
+    .addStringOption(o=>o.setName('message-id').setDescription('Exact recorded missing message ID').setRequired(true))
+    .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved PNG').setRequired(true)));
+
 const backroom = new SlashCommandBuilder()
  .setName('backroom').setDescription('Owner-only Backroom panel management').setDefaultMemberPermissions(P.Administrator)
  .addSubcommand(s=>s.setName('ledger').setDescription('Install or verify approved Ledger education panel')
@@ -182,4 +193,4 @@ const backroom = new SlashCommandBuilder()
   .addStringOption(o=>o.setName('message-id').setDescription('Exact recorded missing message ID').setRequired(true))
   .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Help PNG').setRequired(true)));
 
-export const commands = [bouncer, warn, unwarn, cases, wallet, xrpl, holder, penthouse, backroom].map((c) => c.toJSON());
+export const commands = [bouncer, warn, unwarn, cases, wallet, xrpl, holder, penthouse, backroom, soundtrack].map((c) => c.toJSON());
