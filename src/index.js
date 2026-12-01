@@ -1,3 +1,4 @@
+import { authorizedLounge, validateLounge, publishLounge, loungeStatus, loungeDiagnostic } from './lounge.js';
 import { authorizedCollection, validateCollection, publishCollection, collectionStatus, collectionDiagnostic } from './collection.js';
 import { authorizedNightshift, validateNightshift, publishNightshift, nightshiftStatus, nightshiftDiagnostic } from './nightshift.js';
 import { authorizedHouse, validateHouse, publishHouse, houseStatus, houseDiagnostic } from './house-management.js';
@@ -553,6 +554,31 @@ async function changeEntrance(i, rollback = false) {
 
 async function cmdBouncer(i) {
   const sub = i.options.getSubcommand();
+
+  if (['lounge', 'lounge-status'].includes(sub)) {
+    if (!authorizedLounge(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Lounge from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateLounge(i.guild);
+        if (sub === 'lounge-status') {
+          const content = await loungeStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishLounge({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: i.options.getString('message-id') ?? null });
+        return i.editReply({ content: (result.created ? 'Lounge installed: ' : 'Lounge already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = loungeDiagnostic(error, store);
+        console.warn('Lounge operation stopped:', d.code);
+        const record = store.get('managedLoungePanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
 
   if (['collection', 'collection-status', 'collection-recover'].includes(sub)) {
     if (!authorizedCollection(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Collection from the official staff channel.');
