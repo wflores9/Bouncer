@@ -167,5 +167,11 @@ const backroom = new SlashCommandBuilder()
  .addSubcommand(s=>s.setName('builders-status').setDescription('Verify Builders channel and recorded panel'))
  .addSubcommand(s=>s.setName('builders-recover').setDescription('Recover a confirmed missing Builders panel')
   .addStringOption(o=>o.setName('message-id').setDescription('Exact recorded missing message ID').setRequired(true))
-  .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Builders PNG').setRequired(true)));
+  .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Builders PNG').setRequired(true)))
+ .addSubcommand(s=>s.setName('reports').setDescription('Install or verify approved Reports panel')
+  .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Reports PNG for first installation')))
+ .addSubcommand(s=>s.setName('reports-status').setDescription('Verify Reports channel and recorded panel'))
+ .addSubcommand(s=>s.setName('reports-recover').setDescription('Recover a confirmed missing Reports panel')
+  .addStringOption(o=>o.setName('message-id').setDescription('Exact recorded missing message ID').setRequired(true))
+  .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Reports PNG').setRequired(true)));
 export const commands = [bouncer, warn, unwarn, cases, wallet, xrpl, holder, penthouse, backroom].map((c) => c.toJSON());
