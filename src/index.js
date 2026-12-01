@@ -1,3 +1,14 @@
+import { authorizedSoundtrack, validateSoundtrack, publishSoundtrack, soundtrackStatus, soundtrackDiagnostic } from './soundtrack.js';
+import { authorizedHelp, validateHelp, publishHelp, helpStatus, helpDiagnostic } from './help.js';
+import { authorizedReports, validateReports, publishReports, reportsStatus, reportsDiagnostic, linkReports } from './reports.js';
+import { authorizedBuilders, validateBuilders, publishBuilders, buildersStatus, buildersDiagnostic } from './builders.js';
+import { authorizedTerryCheck, validateTerryCheck, publishTerryCheck, terrycheckStatus, terrycheckDiagnostic } from './terrycheck.js';
+import { authorizedLedger, validateLedger, publishLedger, ledgerStatus, ledgerDiagnostic } from './ledger.js';
+import { authorizedPenthouse, validatePenthouse, publishPenthouse, penthouseStatus, penthouseDiagnostic } from './penthouse.js';
+import { authorizedLounge, validateLounge, publishLounge, loungeStatus, loungeDiagnostic } from './lounge.js';
+import { authorizedCollection, validateCollection, publishCollection, collectionStatus, collectionDiagnostic } from './collection.js';
+import { authorizedNightshift, validateNightshift, publishNightshift, nightshiftStatus, nightshiftDiagnostic } from './nightshift.js';
+import { authorizedHouse, validateHouse, publishHouse, houseStatus, houseDiagnostic, refreshHouse, verifyHouseStatus } from './house-management.js';
 import {
   MARQUEE_CHANNEL,
   publishMarquee,
@@ -550,6 +561,115 @@ async function changeEntrance(i, rollback = false) {
 
 async function cmdBouncer(i) {
   const sub = i.options.getSubcommand();
+
+  if (['lounge', 'lounge-status'].includes(sub)) {
+    if (!authorizedLounge(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Lounge from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateLounge(i.guild);
+        if (sub === 'lounge-status') {
+          const content = await loungeStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishLounge({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: i.options.getString('message-id') ?? null });
+        return i.editReply({ content: (result.created ? 'Lounge installed: ' : 'Lounge already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = loungeDiagnostic(error, store);
+        console.warn('Lounge operation stopped:', d.code);
+        const record = store.get('managedLoungePanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
+
+  if (['collection', 'collection-status', 'collection-recover'].includes(sub)) {
+    if (!authorizedCollection(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Collection from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateCollection(i.guild);
+        if (sub === 'collection-status') {
+          const content = await collectionStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishCollection({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'collection-recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'Collection installed: ' : 'Collection already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = collectionDiagnostic(error, store);
+        console.warn('Collection operation stopped:', d.code);
+        const record = store.get('managedCollectionPanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
+
+  if (['nightshift', 'nightshift-status', 'nightshift-recover'].includes(sub)) {
+    if (!authorizedNightshift(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Nightshift from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateNightshift(i.guild);
+        if (sub === 'nightshift-status') {
+          const content = await nightshiftStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishNightshift({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'nightshift-recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'Nightshift installed: ' : 'Nightshift already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = nightshiftDiagnostic(error, store);
+        console.warn('Nightshift operation stopped:', d.code);
+        const record = store.get('managedNightshiftPanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
+
+  if (['house', 'house-status', 'house-recover'].includes(sub)) {
+    if (!authorizedHouse(i, cfg.guildId)) {
+      return reply(i, 'Only the server owner may manage The House from the official staff channel.');
+    }
+    if (sub === 'house-status') {
+      await i.deferReply({ flags: EPH });
+      const record = houseStatus(store);
+      try {
+        const channel = await validateHouse(i.guild);
+        const verified = await verifyHouseStatus({channel,store,botId:client.user.id});
+        return i.editReply({ content: record + '\n' + verified, allowedMentions: { parse: [] } });
+      } catch (error) {
+        const result = houseDiagnostic(error, store);
+        return i.editReply({ content: record + '\n' + result.code + ': ' + result.message, allowedMentions: { parse: [] } });
+      }
+    }
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateHouse(i.guild);
+        const result = await publishHouse({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'house-recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'The House installed: ' : 'The House already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed; rerun the command or check channel permissions.'),
+          allowedMentions: { parse: [] } });
+      } catch (error) {
+        const result = houseDiagnostic(error, store);
+        console.warn('House operation stopped:', result.code);
+        return i.editReply({ content: result.code + ': ' + result.message + '\n' + houseStatus(store), allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
 
   if (sub === 'marquee') {
     if (i.guildId !== CLUB_GUILD ||
@@ -1243,7 +1363,211 @@ async function appealForm(i) {
   return i.reply({ content: '📨 Appeal sent. A mod will review it; you may hear back here or in the server.' });
 }
 
-const HANDLERS = { bouncer: cmdBouncer, warn: cmdWarn, unwarn: cmdUnwarn, cases: cmdCases, wallet: cmdWallet, xrpl: cmdXrpl, holder: cmdHolder };
+async function cmdPenthouse(i) {
+  const sub = i.options.getSubcommand();
+  if (['install', 'status', 'recover'].includes(sub)) {
+    if (!authorizedPenthouse(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Penthouse from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validatePenthouse(i.guild);
+        if (sub === 'status') {
+          const content = await penthouseStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishPenthouse({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'Penthouse installed: ' : 'Penthouse already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = penthouseDiagnostic(error, store);
+        console.warn('Penthouse operation stopped:', d.code);
+        const record = store.get('managedPenthousePanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
+
+  return reply(i, 'Unsupported Penthouse operation.');
+}
+
+async function cmdSoundtrack(i) {
+  const sub = i.options.getSubcommand();
+  if(sub==='house-refresh'){
+    if(!authorizedHouse(i,cfg.guildId))return reply(i,'Only the server owner may refresh The House from the official staff channel.');
+    await i.deferReply({flags:EPH});
+    return panelLock.run(async()=>{
+      try{
+        const channel=await validateHouse(i.guild);
+        const result=await refreshHouse({channel,store,botId:client.user.id});
+        return i.editReply({content:(result.changed?'House refreshed: ':'House already refreshed: ')+result.message.url,allowedMentions:{parse:[]}});
+      }catch(error){
+        const d=houseDiagnostic(error,store);
+        return i.editReply({content:d.code+': '+d.message,allowedMentions:{parse:[]}});
+      }
+    },()=>i.editReply({content:'Another panel operation is in progress.'}));
+  }
+  if (['install', 'status', 'recover'].includes(sub)) {
+    if (!authorizedSoundtrack(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Soundtrack from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateSoundtrack(i.guild);
+        if (sub === 'status') {
+          const content = await soundtrackStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishSoundtrack({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'Soundtrack installed: ' : 'Soundtrack already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = soundtrackDiagnostic(error, store);
+        console.warn('Soundtrack operation stopped:', d.code);
+        const record = store.get('managedSoundtrackPanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
+
+  return reply(i, 'Unsupported Soundtrack operation.');
+}
+
+async function cmdBackroom(i) {
+  const sub = i.options.getSubcommand();
+  if (['ledger','ledger-status','ledger-recover'].includes(sub)) {
+    if (!authorizedLedger(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Ledger from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateLedger(i.guild);
+        if (sub === 'ledger-status') {
+          const content = await ledgerStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishLedger({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'ledger-recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'Ledger installed: ' : 'Ledger already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = ledgerDiagnostic(error, store);
+        console.warn('Ledger operation stopped:', d.code);
+        const record = store.get('managedLedgerPanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
+  if (['terrycheck','terrycheck-status','terrycheck-recover'].includes(sub)) {
+    if (!authorizedTerryCheck(i, cfg.guildId)) return reply(i, 'Only the server owner may manage TerryCheck from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateTerryCheck(i.guild);
+        if (sub === 'terrycheck-status') {
+          const content = await terrycheckStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishTerryCheck({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'terrycheck-recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'TerryCheck installed: ' : 'TerryCheck already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = terrycheckDiagnostic(error, store);
+        console.warn('TerryCheck operation stopped:', d.code);
+        const record = store.get('managedTerryCheckPanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
+  if (['builders','builders-status','builders-recover'].includes(sub)) {
+    if (!authorizedBuilders(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Builders from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateBuilders(i.guild);
+        if (sub === 'builders-status') {
+          const content = await buildersStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishBuilders({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'builders-recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'Builders installed: ' : 'Builders already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = buildersDiagnostic(error, store);
+        console.warn('Builders operation stopped:', d.code);
+        const record = store.get('managedBuildersPanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
+  if (['reports','reports-status','reports-recover','reports-link'].includes(sub)) {
+    if (!authorizedReports(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Reports from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateReports(i.guild);
+        if (sub === 'reports-status') {
+          const content = await reportsStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        if (sub === 'reports-link') {
+          const result = await linkReports({ channel, store, botId: client.user.id, revalidate:()=>validateReports(i.guild) });
+          return i.editReply({ content: (result.changed ? 'Reports link installed: ' : 'Reports link already verified: ')+result.message.url+'\nOriginal Ticket Tool control: '+result.ticketUrl, allowedMentions:{parse:[]} });
+        }
+        const result = await publishReports({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'reports-recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'Reports installed: ' : 'Reports already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = reportsDiagnostic(error, store);
+        console.warn('Reports operation stopped:', d.code);
+        const record = store.get('managedReportsPanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
+  if (['help','help-status','help-recover'].includes(sub)) {
+    if (!authorizedHelp(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Help from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateHelp(i.guild);
+        if (sub === 'help-status') {
+          const content = await helpStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishHelp({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'help-recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'Help installed: ' : 'Help already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = helpDiagnostic(error, store);
+        console.warn('Help operation stopped:', d.code);
+        const record = store.get('managedHelpPanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
+
+  return reply(i, 'Unsupported Backroom operation.');
+}
+
+const HANDLERS = { soundtrack: cmdSoundtrack, backroom: cmdBackroom, penthouse: cmdPenthouse, bouncer: cmdBouncer, warn: cmdWarn, unwarn: cmdUnwarn, cases: cmdCases, wallet: cmdWallet, xrpl: cmdXrpl, holder: cmdHolder };
 
 client.on(Events.InteractionCreate, async (i) => {
   try {
