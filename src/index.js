@@ -1,3 +1,4 @@
+import { authorizedLedger, validateLedger, publishLedger, ledgerStatus, ledgerDiagnostic } from './ledger.js';
 import { authorizedPenthouse, validatePenthouse, publishPenthouse, penthouseStatus, penthouseDiagnostic } from './penthouse.js';
 import { authorizedLounge, validateLounge, publishLounge, loungeStatus, loungeDiagnostic } from './lounge.js';
 import { authorizedCollection, validateCollection, publishCollection, collectionStatus, collectionDiagnostic } from './collection.js';
@@ -1386,7 +1387,37 @@ async function cmdPenthouse(i) {
   return reply(i, 'Unsupported Penthouse operation.');
 }
 
-const HANDLERS = { penthouse: cmdPenthouse, bouncer: cmdBouncer, warn: cmdWarn, unwarn: cmdUnwarn, cases: cmdCases, wallet: cmdWallet, xrpl: cmdXrpl, holder: cmdHolder };
+async function cmdBackroom(i) {
+  const sub = i.options.getSubcommand();
+  if (['ledger','ledger-status','ledger-recover'].includes(sub)) {
+    if (!authorizedLedger(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Ledger from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateLedger(i.guild);
+        if (sub === 'ledger-status') {
+          const content = await ledgerStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishLedger({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'ledger-recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'Ledger installed: ' : 'Ledger already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = ledgerDiagnostic(error, store);
+        console.warn('Ledger operation stopped:', d.code);
+        const record = store.get('managedLedgerPanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
+
+  return reply(i, 'Unsupported Ledger operation.');
+}
+
+const HANDLERS = { backroom: cmdBackroom, penthouse: cmdPenthouse, bouncer: cmdBouncer, warn: cmdWarn, unwarn: cmdUnwarn, cases: cmdCases, wallet: cmdWallet, xrpl: cmdXrpl, holder: cmdHolder };
 
 client.on(Events.InteractionCreate, async (i) => {
   try {

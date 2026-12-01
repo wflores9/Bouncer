@@ -148,4 +148,12 @@ const penthouse = new SlashCommandBuilder()
     .addStringOption(o=>o.setName('message-id').setDescription('Exact recorded missing message ID').setRequired(true))
     .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved PNG').setRequired(true)));
 
-export const commands = [bouncer, warn, unwarn, cases, wallet, xrpl, holder, penthouse].map((c) => c.toJSON());
+const backroom = new SlashCommandBuilder()
+ .setName('backroom').setDescription('Owner-only Backroom panel management').setDefaultMemberPermissions(P.Administrator)
+ .addSubcommand(s=>s.setName('ledger').setDescription('Install or verify approved Ledger education panel')
+  .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Ledger PNG for first installation')))
+ .addSubcommand(s=>s.setName('ledger-status').setDescription('Verify Ledger channel and recorded panel'))
+ .addSubcommand(s=>s.setName('ledger-recover').setDescription('Recover a confirmed missing Ledger panel')
+  .addStringOption(o=>o.setName('message-id').setDescription('Exact recorded missing message ID').setRequired(true))
+  .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Ledger PNG').setRequired(true)));
+export const commands = [bouncer, warn, unwarn, cases, wallet, xrpl, holder, penthouse, backroom].map((c) => c.toJSON());
