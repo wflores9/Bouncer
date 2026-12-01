@@ -112,7 +112,7 @@ test('Backroom commands preserve all existing Bouncer and Penthouse commands',()
  assert.deepEqual(commands.find(c=>c.name==='penthouse').options.map(o=>o.name),['install','status','recover']);
  const group=commands.find(c=>c.name==='backroom');
  assert.equal(group.default_member_permissions,String(PermissionFlagsBits.Administrator));
- assert.deepEqual(group.options.map(o=>o.name),['ledger','ledger-status','ledger-recover','terrycheck','terrycheck-status','terrycheck-recover']);
+ assert.deepEqual(group.options.map(o=>o.name),['ledger','ledger-status','ledger-recover','terrycheck','terrycheck-status','terrycheck-recover','builders','builders-status','builders-recover']);
  assert.deepEqual(group.options[3].options.map(o=>o.name),['artwork']);
  assert.deepEqual(group.options[5].options.map(o=>[o.name,o.required]),[['message-id',true],['artwork',true]]);
 });

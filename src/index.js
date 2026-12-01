@@ -1,3 +1,4 @@
+import { authorizedBuilders, validateBuilders, publishBuilders, buildersStatus, buildersDiagnostic } from './builders.js';
 import { authorizedTerryCheck, validateTerryCheck, publishTerryCheck, terrycheckStatus, terrycheckDiagnostic } from './terrycheck.js';
 import { authorizedLedger, validateLedger, publishLedger, ledgerStatus, ledgerDiagnostic } from './ledger.js';
 import { authorizedPenthouse, validatePenthouse, publishPenthouse, penthouseStatus, penthouseDiagnostic } from './penthouse.js';
@@ -1433,6 +1434,30 @@ async function cmdBackroom(i) {
         const d = terrycheckDiagnostic(error, store);
         console.warn('TerryCheck operation stopped:', d.code);
         const record = store.get('managedTerryCheckPanelV1');
+        const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
+        return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
+      }
+    }, () => i.editReply({ content: 'Another panel operation is in progress.' }));
+  }
+  if (['builders','builders-status','builders-recover'].includes(sub)) {
+    if (!authorizedBuilders(i, cfg.guildId)) return reply(i, 'Only the server owner may manage Builders from the official staff channel.');
+    await i.deferReply({ flags: EPH });
+    return panelLock.run(async () => {
+      try {
+        const channel = await validateBuilders(i.guild);
+        if (sub === 'builders-status') {
+          const content = await buildersStatus({ channel, store, botId: client.user.id });
+          return i.editReply({ content, allowedMentions: { parse: [] } });
+        }
+        const result = await publishBuilders({ channel, store, botId: client.user.id,
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'builders-recover' ? i.options.getString('message-id', true) : null });
+        return i.editReply({ content: (result.created ? 'Builders installed: ' : 'Builders already installed: ') +
+          result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed. Pin manually or recheck.'), allowedMentions: { parse: [] } });
+      } catch (error) {
+        const d = buildersDiagnostic(error, store);
+        console.warn('Builders operation stopped:', d.code);
+        const record = store.get('managedBuildersPanelV1');
         const recorded = record?.state === 'installed' && /^\d{17,20}$/.test(record.messageId) ? '\nRecorded message ID: ' + record.messageId : '';
         return i.editReply({ content: d.code + ': ' + d.message + recorded, allowedMentions: { parse: [] } });
       }

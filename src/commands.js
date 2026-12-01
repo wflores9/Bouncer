@@ -161,5 +161,11 @@ const backroom = new SlashCommandBuilder()
  .addSubcommand(s=>s.setName('terrycheck-status').setDescription('Verify Terry Check channel and recorded panel'))
  .addSubcommand(s=>s.setName('terrycheck-recover').setDescription('Recover a confirmed missing Terry Check panel')
   .addStringOption(o=>o.setName('message-id').setDescription('Exact recorded missing message ID').setRequired(true))
-  .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Terry Check PNG').setRequired(true)));
+  .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Terry Check PNG').setRequired(true)))
+ .addSubcommand(s=>s.setName('builders').setDescription('Install or verify approved Builders panel')
+  .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Builders PNG for first installation')))
+ .addSubcommand(s=>s.setName('builders-status').setDescription('Verify Builders channel and recorded panel'))
+ .addSubcommand(s=>s.setName('builders-recover').setDescription('Recover a confirmed missing Builders panel')
+  .addStringOption(o=>o.setName('message-id').setDescription('Exact recorded missing message ID').setRequired(true))
+  .addAttachmentOption(o=>o.setName('artwork').setDescription('Original approved Builders PNG').setRequired(true)));
 export const commands = [bouncer, warn, unwarn, cases, wallet, xrpl, holder, penthouse, backroom].map((c) => c.toJSON());
