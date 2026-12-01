@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ChannelType, MessageFlags, PermissionFlagsBits } from 'discord.js';
@@ -87,4 +90,30 @@ test('pin failure does not resend and pin can be retried',async()=>{
   const f=fixture();f.message.pin=async()=>{throw Error('permission');};
   assert.equal((await publishHouse(f.args)).pinned,false);f.message.pin=async()=>{f.message.pinned=true;};
   assert.equal((await publishHouse(f.args)).pinned,true);assert.equal(f.sends(),1);
+});
+
+test('installed panel persists across real Store reload without duplicate send', async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'bouncer-house-'));
+  try {
+    const file=join(dir,'bouncer.json'), f=fixture(), disk=new Store(file);
+    f.args.store=disk; let sends=0;
+    f.channel.send=async()=>{sends++;assert.equal(new Store(file).get(HOUSE_KEY).state,'pending');return f.message;};
+    await publishHouse(f.args);
+    f.args.store=new Store(file);
+    assert.equal((await publishHouse(f.args)).created,false);
+    assert.equal(sends,1);
+    assert.equal(f.args.store.get(HOUSE_KEY).messageId,MSG);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+test('uncertain install stays quarantined after real Store reload', async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'bouncer-house-'));
+  try {
+    const file=join(dir,'bouncer.json'), f=fixture();
+    f.args.store=new Store(file);let sends=0;
+    f.channel.send=async()=>{sends++;throw Error('unknown delivery outcome');};
+    await assert.rejects(publishHouse(f.args));
+    f.args.store=new Store(file);
+    await assert.rejects(publishHouse(f.args),/quarantined/);
+    assert.equal(sends,1);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
 });
