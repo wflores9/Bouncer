@@ -120,23 +120,67 @@ function checkOwned(message, channel, botId, expectedId) {
   }
 }
 
+// Only Discord's explicit Unknown Message response is absence evidence.
+export function isMissingPanel(error) {
+  return error?.status === 404 && error?.code === 10008;
+}
+
+async function fetchRecordedPanel(channel, prior) {
+  try { return await channel.messages.fetch({ message: prior.messageId, force: true, cache: false }); }
+  catch (error) {
+    if (isMissingPanel(error)) throw new HouseFailure('PANEL_MISSING', 'Discord confirms the recorded message is missing. Use owner-authorized recovery.');
+    throw new HouseFailure('PANEL_FETCH', 'Cannot retrieve recorded panel. Check Bouncer View Channel and Read Message History permissions. No replacement authorized.');
+  }
+}
+
+async function proveRecoverable(channel, prior, recoveryId, botId) {
+  if (!prior || prior.state !== 'installed' || prior.channelId !== HOUSE_CHANNEL ||
+      prior.messageId !== recoveryId || !/^\d{17,20}$/.test(recoveryId)) {
+    throw new HouseFailure('RECOVERY_RECORD', 'Recovery requires the exact recorded installed message ID. Pending records cannot be recovered this way.');
+  }
+  const me = channel.guild?.members?.me;
+  const permissions = me && channel.permissionsFor(me);
+  if (!me || me.id !== botId || !permissions?.has([
+      PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory,
+      PermissionFlagsBits.SendMessages, PermissionFlagsBits.AttachFiles])) {
+    throw new HouseFailure('RECOVERY_PERMISSION', 'Bouncer lacks required channel permissions. Nothing was sent.');
+  }
+  try {
+    await fetchRecordedPanel(channel, prior);
+    throw new HouseFailure('PANEL_EXISTS', 'Recorded message still exists. Recovery refused.');
+  } catch (error) {
+    if (!(error instanceof HouseFailure) || error.code !== 'PANEL_MISSING') throw error;
+  }
+  // Recovery is deliberately limited to an empty room. Never infer absence from
+  // a truncated history or from a client screenshot. No messages are deleted.
+  let history;
+  try { history = await channel.messages.fetch({ limit: 1, cache: false }); }
+  catch { throw new HouseFailure('RECOVERY_HISTORY', 'Cannot inspect House message history. Nothing was sent.'); }
+  if (history?.size !== 0) throw new HouseFailure('RECOVERY_HISTORY', 'The House contains messages. Manual review required before replacement.');
+}
+
 // Called under the shared panel lock. Persist intent BEFORE Discord send.
 // An ambiguous send or write failure leaves a quarantine record, never a blind retry.
-export async function publishHouse({ channel, store, botId, actorId, nonce, attachment, load = downloadArtwork }) {
+export async function publishHouse({ channel, store, botId, actorId, nonce, attachment, recoveryId = null, load = downloadArtwork }) {
   if (channel?.id !== HOUSE_CHANNEL || channel.guildId !== CLUB_GUILD ||
       channel.type !== ChannelType.GuildText) throw new Error('Incorrect destination.');
   const prior = store.get(HOUSE_KEY);
   let message, created = false;
-  if (prior) {
+  if (recoveryId !== null) await proveRecoverable(channel, prior, recoveryId, botId);
+  if (prior && recoveryId === null) {
     if (prior.channelId !== HOUSE_CHANNEL || prior.state !== 'installed' ||
         !/^\d{17,20}$/.test(prior.messageId)) throw new Error('Install quarantined; manual review required.');
-    try { message = await channel.messages.fetch({ message: prior.messageId, force: true }); }
-    catch { throw new HouseFailure('PANEL_FETCH', 'Existing panel cannot be fetched. No replacement will be sent.'); }
+    message = await fetchRecordedPanel(channel, prior);
     checkOwned(message, channel, botId, prior.messageId);
   } else {
     if (!/^\d{17,20}$/.test(nonce) || !/^\d{17,20}$/.test(actorId)) throw new Error('Invalid operation identity.');
     const bytes = await load(attachment);
-    const pending = { channelId: HOUSE_CHANNEL, state: 'pending', actorId, nonce, artworkSha256: ARTWORK_SHA256, startedAt: new Date().toISOString() };
+    if (recoveryId !== null) {
+      if (store.get(HOUSE_KEY) !== prior) throw new HouseFailure('RECOVERY_RECORD', 'Installation record changed.');
+      await proveRecoverable(channel, prior, recoveryId, botId);
+    }
+    const pending = { channelId: HOUSE_CHANNEL, state: 'pending', actorId, nonce, artworkSha256: ARTWORK_SHA256, startedAt: new Date().toISOString(),
+      ...(recoveryId !== null ? { supersededRecord: prior, recoveryReason: 'discord_unknown_message' } : {}) };
     try { store.set(HOUSE_KEY, pending); }
     catch { throw new HouseFailure('PERSIST_INTENT', 'Could not save installation intent. No panel sent.'); }
     message = await channel.send({ ...buildHouse(bytes), nonce, enforceNonce: true });
@@ -158,5 +202,5 @@ export function houseStatus(store) {
   if (!record) return 'The House is not installed.';
   if (record.state !== 'installed' || record.channelId !== HOUSE_CHANNEL ||
       !/^\d{17,20}$/.test(record.messageId)) return 'The House is quarantined. Manual review required; no automatic resend.';
-  return 'Recorded House panel: https://discord.com/channels/' + CLUB_GUILD + '/' + HOUSE_CHANNEL + '/' + record.messageId + ' (run /bouncer house to recheck and pin).';
+  return 'Recorded House panel: https://discord.com/channels/' + CLUB_GUILD + '/' + HOUSE_CHANNEL + '/' + record.messageId + ' (message ID: ' + record.messageId + '; run /bouncer house to recheck and pin).';
 }

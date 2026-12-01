@@ -552,7 +552,7 @@ async function changeEntrance(i, rollback = false) {
 async function cmdBouncer(i) {
   const sub = i.options.getSubcommand();
 
-  if (sub === 'house' || sub === 'house-status') {
+  if (['house', 'house-status', 'house-recover'].includes(sub)) {
     if (!authorizedHouse(i, cfg.guildId)) {
       return reply(i, 'Only the server owner may manage The House from the official staff channel.');
     }
@@ -572,7 +572,8 @@ async function cmdBouncer(i) {
       try {
         const channel = await validateHouse(i.guild);
         const result = await publishHouse({ channel, store, botId: client.user.id,
-          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork') });
+          actorId: i.user.id, nonce: i.id, attachment: i.options.getAttachment('artwork'),
+          recoveryId: sub === 'house-recover' ? i.options.getString('message-id', true) : null });
         return i.editReply({ content: (result.created ? 'The House installed: ' : 'The House already installed: ') +
           result.message.url + (result.pinned ? '\nPinned.' : '\nPin not confirmed; rerun the command or check channel permissions.'),
           allowedMentions: { parse: [] } });

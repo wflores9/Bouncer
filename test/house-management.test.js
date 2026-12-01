@@ -7,7 +7,7 @@ import { ChannelType, MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { CLUB_GUILD } from '../src/panel-control.js';
 import { Store } from '../src/store.js';
 import { commands } from '../src/commands.js';
-import { HOUSE_CHANNEL, HOUSE_STAFF, HOUSE_THREADS, HOUSE_KEY, ARTWORK_SIZE, ARTWORK_SHA256, houseDiagnostic,
+import { HOUSE_CHANNEL, HOUSE_STAFF, HOUSE_THREADS, HOUSE_KEY, ARTWORK_SIZE, ARTWORK_SHA256, houseDiagnostic, isMissingPanel,
   authorizedHouse, validateHouse, approvedArtwork, downloadArtwork, buildHouse, publishHouse, houseStatus } from '../src/house-management.js';
 
 const OWNER='111111111111111111', BOT='222222222222222222', MSG='333333333333333333', NONCE='444444444444444444';
@@ -141,4 +141,83 @@ test('diagnostics redact unexpected exceptions and preserve quarantine',()=>{
   store.set(HOUSE_KEY,{state:'pending',channelId:HOUSE_CHANNEL});
   assert.equal(houseDiagnostic(error,store).code,'QUARANTINED');
   assert.match(houseDiagnostic(error,store).message,/Do not resend/);
+});
+
+const recoveredId='555555555555555555';
+const missing=()=>Object.assign(Error('Unknown Message'),{status:404,code:10008});
+function recoveryFixture(){
+  const f=fixture();
+  const prior={state:'installed',channelId:HOUSE_CHANNEL,messageId:MSG,artworkSha256:'old',actorId:OWNER};
+  f.store.set(HOUSE_KEY,prior);
+  f.channel.guild={members:{me:{id:BOT}}};
+  f.channel.permissionsFor=()=>({has:()=>true});
+  f.channel.messages.fetch=async opts=>{if(opts.message)throw missing();return new Map();};
+  f.message.id=recoveredId;
+  f.args.recoveryId=MSG;
+  return {...f,prior};
+}
+test('absence requires exact Discord Unknown Message and HTTP 404',()=>{
+  assert.equal(isMissingPanel(missing()),true);
+  for(const e of [{code:10008},{status:404},{status:403,code:10008},{status:404,code:10003},{status:403,code:50013}])assert.equal(isMissingPanel(e),false);
+});
+test('missing panel ordinary install refuses to resend',async()=>{
+  const f=recoveryFixture();delete f.args.recoveryId;
+  await assert.rejects(publishHouse(f.args),e=>houseDiagnostic(e,f.store).code==='PANEL_MISSING');
+  assert.equal(f.sends(),0);assert.equal(f.store.get(HOUSE_KEY),f.prior);
+});
+test('explicit recovery replaces only confirmed missing panel and preserves original record',async()=>{
+  const f=recoveryFixture();
+  assert.equal((await publishHouse(f.args)).created,true);
+  assert.equal(f.sends(),1);
+  assert.deepEqual(f.store.get(HOUSE_KEY).supersededRecord,f.prior);
+  assert.equal(f.store.get(HOUSE_KEY).messageId,recoveredId);
+  await assert.rejects(publishHouse(f.args),/exact recorded/);
+  assert.equal(f.sends(),1);
+});
+test('recovery refuses wrong ID, missing record and quarantined record',async()=>{
+  for(const mode of ['wrong','missing','pending']){
+    const f=recoveryFixture();
+    if(mode==='wrong')f.args.recoveryId=recoveredId;
+    if(mode==='missing')f.store.set(HOUSE_KEY,null);
+    if(mode==='pending')f.store.set(HOUSE_KEY,{...f.prior,state:'pending'});
+    await assert.rejects(publishHouse(f.args),/exact recorded/);assert.equal(f.sends(),0);
+  }
+});
+test('recovery rejects permissions and generic provider errors',async()=>{
+  const f=recoveryFixture();f.channel.permissionsFor=()=>({has:()=>false});
+  await assert.rejects(publishHouse(f.args),/permissions/);
+  f.channel.permissionsFor=()=>({has:()=>true});
+  for(const error of [Object.assign(Error('Forbidden'),{status:403,code:50013}),Error('timeout'),Object.assign(Error('Unknown Channel'),{status:404,code:10003})]){
+    f.channel.messages.fetch=async()=>{throw error;};
+    await assert.rejects(publishHouse(f.args),e=>houseDiagnostic(e,f.store).code==='PANEL_FETCH');
+  }
+  assert.equal(f.sends(),0);assert.equal(f.store.get(HOUSE_KEY),f.prior);
+});
+test('recovery rejects existing recorded panel or nonempty history',async()=>{
+  const f=recoveryFixture();f.channel.messages.fetch=async()=>f.message;
+  await assert.rejects(publishHouse(f.args),/still exists/);
+  f.channel.messages.fetch=async opts=>{if(opts.message)throw missing();return new Map([['existing',f.message]]);};
+  await assert.rejects(publishHouse(f.args),/contains messages/);
+  assert.equal(f.sends(),0);
+});
+test('recovery rechecks absence after artwork load',async()=>{
+  const f=recoveryFixture();
+  f.args.load=async()=>{f.channel.messages.fetch=async()=>f.message;return Buffer.from('fixture');};
+  await assert.rejects(publishHouse(f.args),/still exists/);assert.equal(f.sends(),0);
+});
+test('uncertain recovery preserves superseded record and quarantine across disk reload',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'bouncer-house-recover-'));
+  try{
+    const f=recoveryFixture(),file=join(dir,'bouncer.json'),disk=new Store(file);
+    disk.set(HOUSE_KEY,f.prior);f.args.store=disk;
+    f.channel.send=async()=>{throw Error('ambiguous send');};
+    await assert.rejects(publishHouse(f.args));
+    f.args.store=new Store(file);
+    const p=f.args.store.get(HOUSE_KEY);assert.equal(p.state,'pending');assert.deepEqual(p.supersededRecord,f.prior);
+    await assert.rejects(publishHouse(f.args),/exact recorded/);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+test('recovery slash command requires message ID and artwork',()=>{
+  const sub=commands.find(c=>c.name==='bouncer').options.find(o=>o.name==='house-recover');
+  assert.deepEqual(sub.options.map(o=>[o.name,o.required]),[['message-id',true],['artwork',true]]);
 });
